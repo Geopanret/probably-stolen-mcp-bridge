@@ -1,0 +1,16 @@
+cfg_server_enabled,启用本地 MCP 服务
+cfg_server_enabled_tip,启动仅监听本机回环地址 (127.0.0.1) 的 Streamable HTTP MCP 服务，用于 AI 代理与 Mod 调试。
+cfg_listen_port,本地监听端口 (127.0.0.1)
+cfg_listen_port_tip,仅绑定 127.0.0.1 的本地 TCP 端口（1024-65535），默认 17325。
+cfg_allow_control,允许操控（写入与虚拟输入）
+cfg_allow_control_tip,安全总开关。默认关闭（仅允许只读查询与日志）；开启后才允许虚拟点击、拖动与输入操作。
+cfg_allow_inspect_reflection,允许 ModReflect 只读对象探查
+cfg_allow_inspect_reflection_tip,允许通过官方 ModReflect 只读查看单例或运行时对象字段（面向 Mod 开发者）。
+cfg_bearer_token,可选鉴权口令 (Bearer Token)
+cfg_bearer_token_tip,非空时，HTTP 请求必须携带 Authorization: Bearer <token> 请求头。
+cfg_drag_duration,虚拟拖动动画时长（秒）
+cfg_drag_duration_tip,模拟物品或 UI 拖动的默认平滑时长（0.05 ~ 1.5 秒）。
+cfg_auto_pause_idle,空闲时自动暂停流速（实验项）
+cfg_auto_pause_idle_tip,实验功能：等待 AI 下一条指令期间自动暂停游戏流速。
+cfg_action_timeout,单次操作超时（秒）
+cfg_action_timeout_tip,单次操控/拖动/等待的最大超时时间，超时后自动回滚并释放锁。

@@ -1,0 +1,16 @@
+cfg_server_enabled,Enable Local MCP Server
+cfg_server_enabled_tip,Start the loopback-only (127.0.0.1) Streamable HTTP MCP server for AI agents and mod debugging.
+cfg_listen_port,Listen Port (127.0.0.1)
+cfg_listen_port_tip,Local TCP port bound strictly to 127.0.0.1 (1024-65535). Default: 17325.
+cfg_allow_control,Allow Control (Write / Input Actions)
+cfg_allow_control_tip,Safety master switch. Off by default (read-only). Enable to allow virtual clicks, dragging, and input actions.
+cfg_allow_inspect_reflection,Allow ModReflect Object Inspection
+cfg_allow_inspect_reflection_tip,Allow read-only inspection of singleton and runtime object fields via official ModReflect (for mod developers).
+cfg_bearer_token,Optional Bearer Token
+cfg_bearer_token_tip,If non-empty, HTTP requests must include Header: Authorization: Bearer <token>.
+cfg_drag_duration,Virtual Drag Duration (sec)
+cfg_drag_duration_tip,Default animation duration for simulated item/UI dragging (0.05 to 1.5 seconds).
+cfg_auto_pause_idle,Auto-Pause When Idle (Experimental)
+cfg_auto_pause_idle_tip,Experimental: pause game time scale while waiting for the next AI command.
+cfg_action_timeout,Action Timeout (sec)
+cfg_action_timeout_tip,Maximum timeout for a single write/drag/wait action before automatic rollback.

@@ -1,0 +1,12 @@
+# Build & release outputs
+bin/
+obj/
+dist/
+
+# IDE & local secrets/notes
+.vs/
+*.user
+*.suo
+.env
+FRICTION.md
+local.settings.json

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Manifest>
+  <ID>ps_mcp_bridge</ID>
+  <Name>Probably Stolen MCP Bridge</Name>
+  <Author>Maloseri</Author>
+  <Description>Universal local MCP server for AI agents, mod debugging, and virtual input automation. Loopback-only (127.0.0.1), read-only by default.</Description>
+  <ModVersion>0.1.0</ModVersion>
+  <GameVersions>
+    <Version>0.46D</Version>
+  </GameVersions>
+  <Prerequisites />
+  <Assemblies>
+    <Assembly>ProbablyStolen.MCP.dll</Assembly>
+  </Assemblies>
+  <Capabilities>
+    <Capability>network</Capability>
+  </Capabilities>
+</Manifest>
