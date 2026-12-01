@@ -17,6 +17,7 @@ namespace ProbablyStolen.MCP.Transport
         private readonly string _serverVersion;
         private readonly Func<bool> _isControlAllowed;
         private readonly string _sessionId;
+        private DateTime _lastMcpActivityUtc;
 
         public McpProtocolHandler(
             string serverName,
@@ -27,6 +28,7 @@ namespace ProbablyStolen.MCP.Transport
             _serverVersion = serverVersion ?? "0.1.0";
             _isControlAllowed = isControlAllowed ?? (() => false);
             _sessionId = Guid.NewGuid().ToString("N");
+            _lastMcpActivityUtc = DateTime.UtcNow;
         }
 
         public HttpResponseData HandleHttp(HttpRequestData req)
@@ -43,13 +45,16 @@ namespace ProbablyStolen.MCP.Transport
 
             if (path.Equals("/health", StringComparison.OrdinalIgnoreCase))
             {
+                double idleSeconds = Math.Max(0.0, (DateTime.UtcNow - _lastMcpActivityUtc).TotalSeconds);
                 var health = new JObject
                 {
                     ["ok"] = true,
                     ["server"] = _serverName,
                     ["version"] = _serverVersion,
                     ["protocolVersion"] = ProtocolVersion,
-                    ["allow_control"] = _isControlAllowed()
+                    ["allow_control"] = _isControlAllowed(),
+                    ["idle_seconds"] = Math.Round(idleSeconds, 1),
+                    ["last_mcp_activity_utc"] = _lastMcpActivityUtc.ToString("o")
                 };
                 respond(HttpResponseData.Json(200, health.ToString(Formatting.None)));
                 return;
@@ -79,6 +84,7 @@ namespace ProbablyStolen.MCP.Transport
                 return;
             }
 
+            _lastMcpActivityUtc = DateTime.UtcNow;
             HandleJsonRpcAsync(req.Body, respond);
         }
 

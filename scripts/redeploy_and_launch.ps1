@@ -4,6 +4,7 @@
     [int]$Port = 17325,
     [int]$WaitHealthTimeoutSeconds = 90,
     [int]$SteamSyncWaitSeconds = 5,
+    [int]$IdleAutoQuitMinutes = 10,
     [switch]$SkipBuild,
     [switch]$LaunchOnly,
     [switch]$Foreground,
@@ -128,7 +129,11 @@ if (-not $SkipBackup) {
         throw "Mandatory pre-launch save backup failed! Aborting launch to protect player saves."
     }
     $backupVerified = $true
-    Write-Output ("Save backup verified: {0} files ({1} MB) -> {2}" -f $backupResult.FileCount, $backupResult.TotalMB, $backupResult.BackupDir)
+    if ($backupResult.SkippedUnchanged) {
+        Write-Output ("Save backup verified (unchanged since last snapshot, 0 bytes written) -> {0}" -f $backupResult.BackupDir)
+    } else {
+        Write-Output ("Save backup verified: {0} files ({1} MB) -> {2}" -f $backupResult.FileCount, $backupResult.TotalMB, $backupResult.BackupDir)
+    }
 } else {
     Write-Output "=== [0/6] SkipBackup set — save backup skipped (Steam Cloud auto-confirm disabled for safety) ==="
 }
@@ -240,4 +245,19 @@ while ((Get-Date) -lt $waitDeadline) {
 
 if (-not $ready) {
     throw "Timed out waiting for MCP server at $healthUrl after ${WaitHealthTimeoutSeconds}s."
+}
+
+# Start detached idle watchdog ONLY for silent background automation sessions (never affects manual launches)
+if (-not $Foreground -and $IdleAutoQuitMinutes -gt 0) {
+    $liveGame = Get-Process -Name 'Probably Stolen*' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $watchScript = Join-Path $PSScriptRoot 'Watch-IdleQuit.ps1'
+    if ($liveGame -and (Test-Path -LiteralPath $watchScript)) {
+        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $watchScript,
+            '-GamePid', $liveGame.Id,
+            '-Port', $Port,
+            '-IdleMinutes', $IdleAutoQuitMinutes
+        ) | Out-Null
+        Write-Output ("Idle auto-quit watchdog started (PID={0}, timeout={1} min without MCP activity)." -f $liveGame.Id, $IdleAutoQuitMinutes)
+    }
 }

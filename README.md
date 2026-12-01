@@ -119,8 +119,9 @@ McpToolRegistry.RegisterTool(
 - `.\build.ps1` — Builds `ProbablyStolen.MCP.dll` (auto-detects `.NET SDK` or local VS Roslyn `csc.exe`, auto-resolves Steam game path via `scripts/Resolve-GameDir.ps1` or `$env:PROBABLY_STOLEN_DIR`).
 - `.\verify.ps1` — Runs official `ModScanner.Scan` (strict whole-folder mode) + loopback Streamable HTTP protocol & guardrail tests.
 - `.\deploy.ps1` — Copies the clean staged mod folder into `<GameDir>\Mods\ps_mcp_bridge\`.
-- `.\scripts\Backup-Saves.ps1` — Snapshots active local `.es3` saves + `ModData/` + `ModConfigs/` into `.save_backups/<timestamp>/` (gitignored, auto-pruned to latest 15, versioned `backup-manifest.json`).
-- `.\scripts\redeploy_and_launch.ps1` — Formal restart pipeline: **mandatory pre-launch save backup** → gracefully exits game → builds/deploys → 5s Steam Cloud sync cooldown → **silent background windowed launch** (`HWND_BOTTOM` + restores foreground focus without minimizing, keeping screenshots alive; pass `-Foreground` to show in front) → UIA auto-confirms Steam Cloud out-of-sync dialog (only when backup is verified) → waits for `/health` (`-LaunchOnly` skips build/deploy).
+- `.\scripts\Backup-Saves.ps1` — SSD-friendly deduplicated snapshot of active local `.es3` saves + `ModData/` + `ModConfigs/` into `.save_backups/<timestamp>/` (skips writing 0 bytes when metadata fingerprint is unchanged; gitignored, auto-pruned to latest 15).
+- `.\scripts\Stop-GameSafe.ps1` — Gracefully closes *Probably Stolen* via `ps_quit_game` (no save overwrite) + waits for Steam Cloud sync settle.
+- `.\scripts\redeploy_and_launch.ps1` — Formal restart pipeline: **deduplicated pre-launch save backup** → gracefully exits game → builds/deploys → 5s Steam Cloud sync cooldown → **zero-arg silent background launch** (`HWND_BOTTOM` + restores foreground focus without minimizing) → UIA auto-confirms Steam Cloud out-of-sync dialog (only when backup is verified) → waits for `/health` → spawns detached `Watch-IdleQuit.ps1` (default 10 min without MCP activity, bound to that background PID only).
 - `.\package.ps1` — Runs `build.ps1` + `verify.ps1` and creates `dist/<version>/ProbablyStolen.MCP-<version>.zip`.
 
 ---
