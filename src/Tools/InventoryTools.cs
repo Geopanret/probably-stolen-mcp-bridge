@@ -293,7 +293,10 @@ namespace ProbablyStolen.MCP.Tools
 
         private static GameItem FindItemByUniqueId(int uniqueId)
         {
-            // 1. Check active TreeNodeRender items/inventories first (fastest for on-screen items)
+            var visited = new HashSet<object>();
+            var queue = new Queue<object>();
+
+            // 1. Seed from active TreeNodeRender items/inventories (fastest for on-screen items)
             TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
             for (int i = 0; i < renders.Length; i++)
             {
@@ -303,38 +306,70 @@ namespace ProbablyStolen.MCP.Tools
                 try { elem = ModReflect.Get(r, "element"); } catch { }
                 if (elem is GameItem directItem && directItem.uniqueId == uniqueId)
                     return directItem;
-                if (elem is GameInventory inv && inv.childItems != null)
-                {
-                    for (int j = 0; j < inv.childItems.Count; j++)
-                    {
-                        GameItem child = inv.childItems[j];
-                        if (child != null && child.uniqueId == uniqueId)
-                            return child;
-                    }
-                }
+                if (elem != null) queue.Enqueue(elem);
             }
 
-            // 2. Check PlayerStore negotiated item
+            // 2. Seed from PlayerStore negotiated item
             if (PlayerStore.HasInstance && PlayerStore.Instance != null)
             {
                 GameItem neg = PlayerStore.Instance.currentNegociatedItem;
-                if (neg != null && neg.uniqueId == uniqueId)
-                    return neg;
+                if (neg != null)
+                {
+                    if (neg.uniqueId == uniqueId) return neg;
+                    queue.Enqueue(neg);
+                }
             }
 
-            // 3. Traverse full ShipManager.ship item tree
+            // 3. Seed from ShipManager.ship and traverse full nested container graph (including closed contentWindows)
             GameMaster gm = GameMaster.current;
             GameItem rootShip = gm != null && gm.shipManager != null ? gm.shipManager.ship : null;
-            if (rootShip != null)
+            if (rootShip != null) queue.Enqueue(rootShip);
+
+            while (queue.Count > 0)
             {
-                if (rootShip.uniqueId == uniqueId) return rootShip;
-                List<GameItem> all = rootShip.FindAllChildItems();
-                if (all != null)
+                object cur = queue.Dequeue();
+                if (cur == null || !visited.Add(cur)) continue;
+
+                if (cur is GameItem item)
                 {
-                    for (int i = 0; i < all.Count; i++)
+                    if (item.uniqueId == uniqueId) return item;
+                    if (item.child != null && item.child.child != null) queue.Enqueue(item.child.child);
+                    if (item.children != null)
                     {
-                        if (all[i] != null && all[i].uniqueId == uniqueId)
-                            return all[i];
+                        for (int i = 0; i < item.children.Count; i++) queue.Enqueue(item.children[i]);
+                    }
+                    try
+                    {
+                        object cw = ModReflect.Get(item, "contentWindow");
+                        if (cw != null)
+                        {
+                            object linked = ModReflect.Get(cw, "linkedContainerStorage");
+                            if (linked is System.Collections.IEnumerable linkedEnum)
+                            {
+                                foreach (object st in linkedEnum) queue.Enqueue(st);
+                            }
+                            object childElem = ModReflect.Get(cw, "childElement");
+                            if (childElem != null) queue.Enqueue(childElem);
+                        }
+                    }
+                    catch { }
+                }
+                else if (cur is GameInventory inv)
+                {
+                    if (inv.childItems != null)
+                    {
+                        for (int i = 0; i < inv.childItems.Count; i++) queue.Enqueue(inv.childItems[i]);
+                    }
+                    if (inv.children != null)
+                    {
+                        for (int i = 0; i < inv.children.Count; i++) queue.Enqueue(inv.children[i]);
+                    }
+                }
+                else if (cur is GraphNodeStorage storage)
+                {
+                    if (storage.children != null)
+                    {
+                        for (int i = 0; i < storage.children.Count; i++) queue.Enqueue(storage.children[i]);
                     }
                 }
             }

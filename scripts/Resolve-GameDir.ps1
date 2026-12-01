@@ -46,9 +46,14 @@ function Resolve-ProbablyStolenGameDir {
 
     foreach ($dir in ($candidates | Select-Object -Unique)) {
         if ([string]::IsNullOrWhiteSpace($dir)) { continue }
-        $asm = Join-Path $dir 'Probably Stolen_Data\Managed\Assembly-CSharp.dll'
-        if (Test-Path -LiteralPath $asm) {
-            return $dir
+        try {
+            if (-not (Test-Path -LiteralPath $dir -ErrorAction SilentlyContinue)) { continue }
+            $asm = Join-Path $dir 'Probably Stolen_Data\Managed\Assembly-CSharp.dll'
+            if (Test-Path -LiteralPath $asm -ErrorAction SilentlyContinue) {
+                return $dir
+            }
+        } catch {
+            # Ignore unmounted or inaccessible drives (e.g. offline drive letters in libraryfolders.vdf)
         }
     }
 

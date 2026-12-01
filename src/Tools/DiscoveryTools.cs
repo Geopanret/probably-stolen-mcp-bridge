@@ -51,7 +51,8 @@ namespace ProbablyStolen.MCP.Tools
                 inputSchemaJson: "{"
                     + "\"type\":\"object\","
                     + "\"properties\":{"
-                    + "\"root_keyword\":{\"type\":\"string\",\"description\":\"Optional case-insensitive substring to match a Canvas child or visible window name/text. If omitted, reads all active top-level panels with visible text.\"},"
+                    + "\"root_keyword\":{\"type\":\"string\",\"description\":\"Optional case-insensitive substring to match a Canvas child or visible window name/text. If omitted, reads active top-level panels with visible text (topmost overlay/modal canvases prioritized first).\"},"
+                    + "\"max_windows\":{\"type\":\"integer\",\"description\":\"Max windows to return (1-64, default 24).\",\"default\":24},"
                     + "\"max_texts\":{\"type\":\"integer\",\"description\":\"Max distinct text entries per window (default 80, max 200).\",\"default\":80},"
                     + "\"max_buttons\":{\"type\":\"integer\",\"description\":\"Max buttons per window (default 60, max 200).\",\"default\":60}"
                     + "},"
@@ -337,10 +338,11 @@ namespace ProbablyStolen.MCP.Tools
             if (rt == null) return;
 
             Canvas canvas = rt.GetComponentInParent<Canvas>();
+            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
             Camera uiCam = null;
-            if (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay)
+            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
             {
-                uiCam = canvas.worldCamera != null ? canvas.worldCamera : Camera.main;
+                uiCam = rootCanvas.worldCamera != null ? rootCanvas.worldCamera : Camera.main;
             }
 
             Vector3[] corners = new Vector3[4];
@@ -426,13 +428,16 @@ namespace ProbablyStolen.MCP.Tools
         private static JObject ReadWindowTree(RuntimeRefStore refs, JObject args)
         {
             string keyword = args != null ? (args.Value<string>("root_keyword") ?? string.Empty).Trim() : string.Empty;
+            int maxWindows = args != null ? (args.Value<int?>("max_windows") ?? 24) : 24;
+            if (maxWindows < 1) maxWindows = 1;
+            if (maxWindows > 64) maxWindows = 64;
             int maxTexts = ClampLimit(args != null ? (args.Value<int?>("max_texts") ?? 80) : 80);
             int maxButtons = ClampLimit(args != null ? (args.Value<int?>("max_buttons") ?? 60) : 60);
 
             var windowsArr = new JArray();
             try
             {
-                CollectWindowTrees(refs, keyword, maxTexts, maxButtons, windowsArr);
+                CollectWindowTrees(refs, keyword, maxWindows, maxTexts, maxButtons, windowsArr);
             }
             catch (Exception ex)
             {
@@ -456,6 +461,7 @@ namespace ProbablyStolen.MCP.Tools
         private static void CollectWindowTrees(
             RuntimeRefStore refs,
             string keyword,
+            int maxWindows,
             int maxTexts,
             int maxButtons,
             JArray output)
@@ -463,32 +469,15 @@ namespace ProbablyStolen.MCP.Tools
             var roots = new List<Transform>();
             var seenRoots = new HashSet<int>();
 
-            // 1. Include all active PixelWindows from WindowsHandler.current.visibleWindows first
-            try
-            {
-                WindowsHandler wh = WindowsHandler.current;
-                if (wh != null)
-                {
-                    object winsObj = ModReflect.Get(wh, "visibleWindows");
-                    if (winsObj is System.Collections.IEnumerable winEnum)
-                    {
-                        foreach (object w in winEnum)
-                        {
-                            if (w == null) continue;
-                            object handlerObj = ModReflect.Get(w, "handler");
-                            if (handlerObj is Component comp && comp != null && comp.gameObject != null && comp.gameObject.activeInHierarchy)
-                            {
-                                if (seenRoots.Add(comp.gameObject.GetInstanceID()))
-                                    roots.Add(comp.transform);
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            // 2. Include top-level active Canvas children
+            // 1. Prioritize top-level active Canvas children sorted by Canvas.sortingOrder descending
+            //    and reverse sibling order (topmost overlay/modal/config panels appear first).
             Canvas[] canvases = UnityEngine.Object.FindObjectsOfType<Canvas>();
+            Array.Sort(canvases, (a, b) =>
+            {
+                int oa = a != null ? a.sortingOrder : int.MinValue;
+                int ob = b != null ? b.sortingOrder : int.MinValue;
+                return ob.CompareTo(oa);
+            });
             for (int c = 0; c < canvases.Length; c++)
             {
                 Canvas canvas = canvases[c];
@@ -496,7 +485,7 @@ namespace ProbablyStolen.MCP.Tools
                     continue;
 
                 Transform ct = canvas.transform;
-                for (int i = 0; i < ct.childCount; i++)
+                for (int i = ct.childCount - 1; i >= 0; i--)
                 {
                     Transform child = ct.GetChild(i);
                     if (child == null || !child.gameObject.activeInHierarchy) continue;
@@ -505,7 +494,37 @@ namespace ProbablyStolen.MCP.Tools
                 }
             }
 
-            for (int r = 0; r < roots.Count && output.Count < 16; r++)
+            // 2. Include all active PixelWindows from WindowsHandler.current.visibleWindows (newest/topmost first)
+            try
+            {
+                WindowsHandler wh = WindowsHandler.current;
+                if (wh != null)
+                {
+                    object winsObj = ModReflect.Get(wh, "visibleWindows");
+                    if (winsObj is System.Collections.IEnumerable winEnum)
+                    {
+                        var pixelRoots = new List<Transform>();
+                        foreach (object w in winEnum)
+                        {
+                            if (w == null) continue;
+                            object handlerObj = ModReflect.Get(w, "handler");
+                            if (handlerObj is Component comp && comp != null && comp.gameObject != null && comp.gameObject.activeInHierarchy)
+                            {
+                                pixelRoots.Add(comp.transform);
+                            }
+                        }
+                        for (int i = pixelRoots.Count - 1; i >= 0; i--)
+                        {
+                            Transform pr = pixelRoots[i];
+                            if (seenRoots.Add(pr.gameObject.GetInstanceID()))
+                                roots.Add(pr);
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            for (int r = 0; r < roots.Count && output.Count < maxWindows; r++)
             {
                 Transform root = roots[r];
                 var texts = new JArray();

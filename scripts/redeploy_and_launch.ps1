@@ -2,7 +2,7 @@
     [string]$Version = '0.1.1',
     [string]$GameDir = '',
     [int]$Port = 17325,
-    [int]$WaitHealthTimeoutSeconds = 60,
+    [int]$WaitHealthTimeoutSeconds = 90,
     [int]$SteamSyncWaitSeconds = 5,
     [switch]$SkipBuild,
     [switch]$LaunchOnly,
@@ -189,17 +189,9 @@ if (-not (Test-Path -LiteralPath $exePath)) {
 }
 
 $prevForeground = [PsMcpWin32]::GetForegroundWindow()
-$launchArgs = @()
-if (-not $Foreground) {
-    # Windowed mode keeps D3D11 swapchain active for ps_capture_screenshot while allowing HWND_BOTTOM placement
-    $launchArgs += @('-screen-fullscreen', '0')
-}
-
-$launchedProc = if ($launchArgs.Count -gt 0) {
-    Start-Process -FilePath $exePath -ArgumentList $launchArgs -WorkingDirectory $GameDir -PassThru
-} else {
-    Start-Process -FilePath $exePath -WorkingDirectory $GameDir -PassThru
-}
+# Launch with ZERO custom CLI arguments so Steam's SteamAPI.RestartAppIfNecessary
+# never triggers the "Launch game with custom arguments" confirmation prompt.
+$launchedProc = Start-Process -FilePath $exePath -WorkingDirectory $GameDir -PassThru
 
 Write-Output "=== [6/6] Waiting for MCP server at $healthUrl (timeout ${WaitHealthTimeoutSeconds}s) ==="
 $waitDeadline = (Get-Date).AddSeconds($WaitHealthTimeoutSeconds)

@@ -19,6 +19,5 @@
   - Cross-agent battle test: ChemFormCards `v0.1.3` (`854A74AA...`) × Probably Mined `0.4.0` T1–T5 all 5/5 PASS, 0 errors.
 
 ### Open Backlog (`v0.1.2+`)
-- Package & publish `v0.1.1` GitHub Release.
-- `ps_read_window_tree()` overlay panel priority / higher default window cap (currently 16).
-- `ps_get_item(unique_id)` nested container BFS lookup (parity with `ps_list_inventories(only_visible=false)`).
+- Package & publish `v0.1.1` GitHub Release when ready.
+- *(Completed in `v0.1.1` polish)*: `ps_read_window_tree()` overlay sortingOrder prioritization + `max_windows` (default 24, `_ChemFinisherConfigPanel` verified at index 4 without `root_keyword`), `ps_get_item(264)` closed-container BFS penetration verified live, `Resolve-GameDir.ps1` unmounted-drive guard, and zero-arg silent background launch + mandatory save backup (`Backup-Saves.ps1`).
