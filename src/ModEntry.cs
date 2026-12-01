@@ -81,13 +81,13 @@ namespace ProbablyStolen.MCP
             if (Config != null)
             {
                 Config.ServerSettingsChanged -= OnServerSettingsChanged;
-                Config.Dispose();
             }
 
             Guard?.ForceAbortAll();
             Guard = null;
 
             VirtualInputBridge.Uninstall(LogInfo);
+            ScreenshotTools.Reset();
             DestroyRunner();
             McpToolRegistry.UnregisterByMod(ModId);
             Refs?.Clear();

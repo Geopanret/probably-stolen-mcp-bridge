@@ -335,29 +335,8 @@ namespace ProbablyStolen.MCP.Tools
 
         private static void AppendRectScreenBounds(RectTransform rt, JObject entry)
         {
-            if (rt == null) return;
-
-            Canvas canvas = rt.GetComponentInParent<Canvas>();
-            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
-            Camera uiCam = null;
-            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
-            {
-                uiCam = rootCanvas.worldCamera != null ? rootCanvas.worldCamera : Camera.main;
-            }
-
-            Vector3[] corners = new Vector3[4];
-            rt.GetWorldCorners(corners);
-
-            float minX = float.MaxValue, minY = float.MaxValue;
-            float maxX = float.MinValue, maxY = float.MinValue;
-            for (int i = 0; i < 4; i++)
-            {
-                Vector2 sp = RectTransformUtility.WorldToScreenPoint(uiCam, corners[i]);
-                if (sp.x < minX) minX = sp.x;
-                if (sp.y < minY) minY = sp.y;
-                if (sp.x > maxX) maxX = sp.x;
-                if (sp.y > maxY) maxY = sp.y;
-            }
+            if (!UiRectHelper.TryGetScreenBounds(rt, out float minX, out float minY, out float maxX, out float maxY, fallbackToChildren: false))
+                return;
 
             float width = maxX - minX;
             float height = maxY - minY;

@@ -19,6 +19,11 @@ namespace ProbablyStolen.MCP.Tools
     {
         private static bool _captureInFlight;
 
+        internal static void Reset()
+        {
+            _captureInFlight = false;
+        }
+
         public static void Register(string modId, Func<MonoBehaviour> getRunner)
         {
             McpToolRegistry.RegisterAsyncTool(
@@ -428,27 +433,8 @@ namespace ProbablyStolen.MCP.Tools
         private static bool TryComputeScreenRect(RectTransform rt, int screenW, int screenH, out RectInt rect)
         {
             rect = new RectInt(0, 0, screenW, screenH);
-            if (rt == null) return false;
-
-            Canvas canvas = rt.GetComponentInParent<Canvas>();
-            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
-            Camera uiCam = null;
-            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
-                uiCam = rootCanvas.worldCamera != null ? rootCanvas.worldCamera : Camera.main;
-
-            Vector3[] corners = new Vector3[4];
-            rt.GetWorldCorners(corners);
-
-            float minX = float.MaxValue, minY = float.MaxValue;
-            float maxX = float.MinValue, maxY = float.MinValue;
-            for (int i = 0; i < 4; i++)
-            {
-                Vector2 sp = RectTransformUtility.WorldToScreenPoint(uiCam, corners[i]);
-                if (sp.x < minX) minX = sp.x;
-                if (sp.y < minY) minY = sp.y;
-                if (sp.x > maxX) maxX = sp.x;
-                if (sp.y > maxY) maxY = sp.y;
-            }
+            if (!UiRectHelper.TryGetScreenBounds(rt, out float minX, out float minY, out float maxX, out float maxY, fallbackToChildren: false))
+                return false;
 
             if ((maxX - minX) < 8f || (maxY - minY) < 8f)
                 return false;
@@ -470,6 +456,12 @@ namespace ProbablyStolen.MCP.Tools
         private void Awake()
         {
             enabled = false;
+        }
+
+        private void OnDestroy()
+        {
+            _pending = null;
+            ScreenshotTools.Reset();
         }
 
         public void Schedule(Action captureAction)

@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
 using ProbablyStolen.MCP.Core;
 using UnityEngine;
@@ -25,10 +24,15 @@ namespace ProbablyStolen.MCP.Input
             float? screenX,
             float? screenY,
             int flipCount,
-            int splitCount,
-            float durationSeconds)
+            int splitCount)
         {
-            GameItem targetItem = FindGameItem(itemUniqueId, out Vector2 startPos);
+            if (slotX.HasValue != slotY.HasValue)
+            {
+                ctx.Fail("INVALID_PARAMS", "Provide both slot_x and slot_y together, or omit both.");
+                yield break;
+            }
+
+            GameItem targetItem = GameGraphLookup.FindItemByUniqueId(itemUniqueId, out Vector2 startPos);
             if (targetItem == null)
             {
                 ctx.Fail("ITEM_NOT_FOUND", "Could not locate GameItem for item_unique_id=" + itemUniqueId);
@@ -67,25 +71,23 @@ namespace ProbablyStolen.MCP.Input
                 endPos = new Vector2(screenX.Value, screenY.Value);
                 if (targetInv == null)
                 {
-                    try
-                    {
-                        targetInv = RenderHandler.RaycastFindParentElement<GameInventory>(endPos, null);
-                    }
+                    try { targetInv = RenderHandler.RaycastFindParentElement<GameInventory>(endPos, null); }
                     catch { }
                 }
                 if (targetInv == null)
                 {
-                    // Fallback: check if (screenX, screenY) lies inside any visible inventory rect
                     targetInv = FindInventoryContainingScreenPoint(endPos);
                 }
             }
             else if (targetInv != null && slotX.HasValue && slotY.HasValue)
             {
-                if (TryResolveInventoryTargetPoint(targetInv, slotX, slotY, out Vector2 pt))
+                if (!TryResolveInventorySlotPoint(targetInv, slotX.Value, slotY.Value, out Vector2 pt))
                 {
-                    endPos = pt;
-                    hasExplicitScreenPos = true;
+                    ctx.Fail("TARGET_INVENTORY_NOT_VISIBLE", "Target inventory is not currently rendered on screen; omit slot_x/slot_y to auto-place.");
+                    yield break;
                 }
+                endPos = pt;
+                hasExplicitScreenPos = true;
             }
 
             if (targetInv == null)
@@ -113,9 +115,7 @@ namespace ProbablyStolen.MCP.Input
             try
             {
                 if (targetItem.modifiedShape != null)
-                {
                     candidateShape = targetItem.modifiedShape.Clone();
-                }
             }
             catch { }
 
@@ -148,8 +148,7 @@ namespace ProbablyStolen.MCP.Input
                 }
                 catch { }
             }
-
-            if ((slot == null || slot.numTransfer <= 0) && !hasExplicitScreenPos && !slotX.HasValue && !slotY.HasValue)
+            else
             {
                 try
                 {
@@ -183,7 +182,7 @@ namespace ProbablyStolen.MCP.Input
             float settleStart = Time.unscaledTime;
             while (Time.unscaledTime - settleStart < 0.5f)
             {
-                if (!IsQueueBusy()) break;
+                if (!ActionGuard.QueryActionQueueBusy()) break;
                 yield return null;
             }
 
@@ -221,95 +220,6 @@ namespace ProbablyStolen.MCP.Input
             };
         }
 
-        private static GameItem FindGameItem(int uniqueId, out Vector2 center)
-        {
-            center = Vector2.zero;
-            var visited = new HashSet<object>();
-            var queue = new Queue<object>();
-
-            TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
-            for (int i = 0; i < renders.Length; i++)
-            {
-                TreeNodeRender r = renders[i];
-                if (r == null) continue;
-
-                object elem = null;
-                try { elem = ModReflect.Get(r, "element"); } catch { }
-                if (elem is GameItem gi && gi.uniqueId == uniqueId)
-                {
-                    TreeNodeRender preferred = r;
-                    try
-                    {
-                        if (ModReflect.Get(gi, "background") is TreeNodeRender bg && bg != null && bg.gameObject.activeInHierarchy)
-                            preferred = bg;
-                        else if (ModReflect.Get(gi, "inner") is TreeNodeRender inner && inner != null && inner.gameObject.activeInHierarchy)
-                            preferred = inner;
-                    }
-                    catch { }
-
-                    RectTransform rt = preferred.rectTransform != null ? preferred.rectTransform : (preferred.transform as RectTransform);
-                    TryGetRectCenter(rt, out center);
-                    return gi;
-                }
-                if (elem != null) queue.Enqueue(elem);
-            }
-
-            GameMaster gm = GameMaster.current;
-            GameItem rootShip = gm != null && gm.shipManager != null ? gm.shipManager.ship : null;
-            if (rootShip != null) queue.Enqueue(rootShip);
-
-            while (queue.Count > 0)
-            {
-                object cur = queue.Dequeue();
-                if (cur == null || !visited.Add(cur)) continue;
-
-                if (cur is GameItem item)
-                {
-                    if (item.uniqueId == uniqueId) return item;
-                    if (item.child != null && item.child.child != null) queue.Enqueue(item.child.child);
-                    if (item.children != null)
-                    {
-                        for (int i = 0; i < item.children.Count; i++) queue.Enqueue(item.children[i]);
-                    }
-                    try
-                    {
-                        object cw = ModReflect.Get(item, "contentWindow");
-                        if (cw != null)
-                        {
-                            object linked = ModReflect.Get(cw, "linkedContainerStorage");
-                            if (linked is IEnumerable linkedEnum)
-                            {
-                                foreach (object st in linkedEnum) queue.Enqueue(st);
-                            }
-                            object childElem = ModReflect.Get(cw, "childElement");
-                            if (childElem != null) queue.Enqueue(childElem);
-                        }
-                    }
-                    catch { }
-                }
-                else if (cur is GameInventory inv)
-                {
-                    if (inv.childItems != null)
-                    {
-                        for (int i = 0; i < inv.childItems.Count; i++) queue.Enqueue(inv.childItems[i]);
-                    }
-                    if (inv.children != null)
-                    {
-                        for (int i = 0; i < inv.children.Count; i++) queue.Enqueue(inv.children[i]);
-                    }
-                }
-                else if (cur is GraphNodeStorage storage)
-                {
-                    if (storage.children != null)
-                    {
-                        for (int i = 0; i < storage.children.Count; i++) queue.Enqueue(storage.children[i]);
-                    }
-                }
-            }
-
-            return null;
-        }
-
         private static GameInventory FindInventoryContainingScreenPoint(Vector2 screenPos)
         {
             TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
@@ -323,7 +233,7 @@ namespace ProbablyStolen.MCP.Input
                 if (elem is GameInventory inv)
                 {
                     RectTransform rt = r.rectTransform != null ? r.rectTransform : (r.transform as RectTransform);
-                    if (TryGetRectBounds(rt, out float minX, out float minY, out float maxX, out float maxY))
+                    if (UiRectHelper.TryGetScreenBounds(rt, out float minX, out float minY, out float maxX, out float maxY, fallbackToChildren: true))
                     {
                         if (screenPos.x >= minX && screenPos.x <= maxX && screenPos.y >= minY && screenPos.y <= maxY)
                             return inv;
@@ -333,7 +243,7 @@ namespace ProbablyStolen.MCP.Input
             return null;
         }
 
-        private static bool TryResolveInventoryTargetPoint(GameInventory inv, int? slotX, int? slotY, out Vector2 point)
+        private static bool TryResolveInventorySlotPoint(GameInventory inv, int slotX, int slotY, out Vector2 point)
         {
             point = Vector2.zero;
             if (inv == null) return false;
@@ -349,111 +259,29 @@ namespace ProbablyStolen.MCP.Input
                 if (ReferenceEquals(elem, inv))
                 {
                     RectTransform rt = r.rectTransform != null ? r.rectTransform : (r.transform as RectTransform);
-                    if (!TryGetRectBounds(rt, out float minX, out float minY, out float maxX, out float maxY))
+                    if (!UiRectHelper.TryGetScreenBounds(rt, out float minX, out float minY, out float maxX, out float maxY, fallbackToChildren: true))
                         return false;
 
-                    if (slotX.HasValue && slotY.HasValue)
+                    float cellSize = 48f;
+                    try
                     {
-                        float cellSize = 48f;
-                        try
-                        {
-                            if (UISettings.current != null && UISettings.current.gridSize > 0)
-                                cellSize = UISettings.current.gridSize;
-                        }
-                        catch { }
-
-                        // Scale cell size if canvas has scaleFactor
-                        Canvas c = rt.GetComponentInParent<Canvas>();
-                        Canvas rc = c != null ? c.rootCanvas : null;
-                        if (rc != null && rc.scaleFactor > 0.1f)
-                            cellSize *= rc.scaleFactor;
-
-                        float px = Mathf.Clamp(minX + (slotX.Value + 0.5f) * cellSize, minX + 8f, maxX - 8f);
-                        float py = Mathf.Clamp(maxY - (slotY.Value + 0.5f) * cellSize, minY + 8f, maxY - 8f);
-                        point = new Vector2(px, py);
+                        if (UISettings.current != null && UISettings.current.gridSize > 0)
+                            cellSize = UISettings.current.gridSize;
                     }
-                    else
-                    {
-                        point = new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
-                    }
+                    catch { }
+
+                    Canvas c = rt.GetComponentInParent<Canvas>();
+                    Canvas rc = c != null ? c.rootCanvas : null;
+                    if (rc != null && rc.scaleFactor > 0.1f)
+                        cellSize *= rc.scaleFactor;
+
+                    float px = Mathf.Clamp(minX + (slotX + 0.5f) * cellSize, minX + 8f, maxX - 8f);
+                    float py = Mathf.Clamp(maxY - (slotY + 0.5f) * cellSize, minY + 8f, maxY - 8f);
+                    point = new Vector2(px, py);
                     return true;
                 }
             }
             return false;
-        }
-
-        private static bool TryGetRectCenter(RectTransform rt, out Vector2 center)
-        {
-            center = Vector2.zero;
-            if (!TryGetRectBounds(rt, out float minX, out float minY, out float maxX, out float maxY))
-                return false;
-            center = new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
-            return true;
-        }
-
-        private static bool TryGetRectBounds(RectTransform rt, out float minX, out float minY, out float maxX, out float maxY)
-        {
-            minX = minY = maxX = maxY = 0f;
-            if (rt == null) return false;
-
-            Canvas canvas = rt.GetComponentInParent<Canvas>();
-            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
-            Camera uiCam = null;
-            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
-                uiCam = rootCanvas.worldCamera != null ? rootCanvas.worldCamera : Camera.main;
-
-            Vector3[] corners = new Vector3[4];
-            rt.GetWorldCorners(corners);
-            minX = float.MaxValue; minY = float.MaxValue;
-            maxX = float.MinValue; maxY = float.MinValue;
-            for (int i = 0; i < 4; i++)
-            {
-                Vector2 sp = RectTransformUtility.WorldToScreenPoint(uiCam, corners[i]);
-                if (sp.x < minX) minX = sp.x;
-                if (sp.y < minY) minY = sp.y;
-                if (sp.x > maxX) maxX = sp.x;
-                if (sp.y > maxY) maxY = sp.y;
-            }
-
-            if ((maxX - minX) <= 1f || (maxY - minY) <= 1f)
-            {
-                float sw = Screen.width > 0 ? Screen.width : 1920f;
-                float sh = Screen.height > 0 ? Screen.height : 1080f;
-                RectTransform[] childRects = rt.GetComponentsInChildren<RectTransform>(false);
-                bool foundChild = false;
-                float cMinX = float.MaxValue, cMinY = float.MaxValue;
-                float cMaxX = float.MinValue, cMaxY = float.MinValue;
-                for (int c = 0; c < childRects.Length; c++)
-                {
-                    RectTransform cr = childRects[c];
-                    if (cr == null || cr == rt) continue;
-                    cr.GetWorldCorners(corners);
-                    float rMinX = float.MaxValue, rMinY = float.MaxValue, rMaxX = float.MinValue, rMaxY = float.MinValue;
-                    for (int i = 0; i < 4; i++)
-                    {
-                        Vector2 sp = RectTransformUtility.WorldToScreenPoint(uiCam, corners[i]);
-                        if (sp.x < rMinX) rMinX = sp.x;
-                        if (sp.y < rMinY) rMinY = sp.y;
-                        if (sp.x > rMaxX) rMaxX = sp.x;
-                        if (sp.y > rMaxY) rMaxY = sp.y;
-                    }
-                    float rw = rMaxX - rMinX;
-                    float rh = rMaxY - rMinY;
-                    if (rw > 4f && rh > 4f && rw <= sw && rh <= sh && rMaxX > 0f && rMinX < sw && rMaxY > 0f && rMinY < sh)
-                    {
-                        foundChild = true;
-                        if (rMinX < cMinX) cMinX = rMinX;
-                        if (rMinY < cMinY) cMinY = rMinY;
-                        if (rMaxX > cMaxX) cMaxX = rMaxX;
-                        if (rMaxY > cMaxY) cMaxY = rMaxY;
-                    }
-                }
-                if (foundChild)
-                {
-                    minX = cMinX; minY = cMinY; maxX = cMaxX; maxY = cMaxY;
-                }
-            }
-            return true;
         }
 
         private static void GetGridOffset(GameItem item, out int x, out int y)
@@ -478,13 +306,6 @@ namespace ProbablyStolen.MCP.Input
                 return sm != null ? sm.index : -1;
             }
             catch { return -1; }
-        }
-
-        private static bool IsQueueBusy()
-        {
-            ActionQueue q = ActionQueue.current;
-            if (q == null) return false;
-            return q.HasNext() || ModReflect.Get<bool>(q, "locked");
         }
     }
 }

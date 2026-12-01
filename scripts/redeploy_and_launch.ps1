@@ -144,34 +144,9 @@ if (-not $SkipBuild -and -not $LaunchOnly) {
 }
 
 Write-Output "=== [2/6] Gracefully closing running Probably Stolen (if any) ==="
-$hadRunningProcess = $false
-$procs = @(Get-Process -Name 'Probably Stolen*' -ErrorAction SilentlyContinue)
-if ($procs.Count -gt 0) {
-    $hadRunningProcess = $true
-    # Try graceful MCP ps_quit_game first if server is up
-    try {
-        $quitBody = '{"jsonrpc":"2.0","id":999,"method":"tools/call","params":{"name":"ps_quit_game","arguments":{}}}'
-        $null = Invoke-RestMethod -Uri $mcpUrl -Method Post -ContentType 'application/json' -Body $quitBody -TimeoutSec 2
-    } catch {
-        # Fallback to graceful WM_CLOSE
-        foreach ($p in $procs) {
-            try { $null = $p.CloseMainWindow() } catch {}
-        }
-    }
-
-    $deadline = (Get-Date).AddSeconds(15)
-    while ((Get-Date) -lt $deadline) {
-        $alive = @(Get-Process -Name 'Probably Stolen*' -ErrorAction SilentlyContinue)
-        if ($alive.Count -eq 0) { break }
-        Start-Sleep -Milliseconds 400
-    }
-
-    $stillAlive = @(Get-Process -Name 'Probably Stolen*' -ErrorAction SilentlyContinue)
-    if ($stillAlive.Count -gt 0) {
-        Write-Output "Process did not exit gracefully within 15s; stopping process..."
-        $stillAlive | Stop-Process -Force
-        Start-Sleep -Milliseconds 800
-    }
+$hadRunningProcess = @(Get-Process -Name 'Probably Stolen*' -ErrorAction SilentlyContinue).Count -gt 0
+if ($hadRunningProcess) {
+    & (Join-Path $PSScriptRoot 'Stop-GameSafe.ps1') -Port $Port -WaitExitSeconds 15 -SteamSyncWaitSeconds 0
 }
 
 if (-not $LaunchOnly) {
@@ -196,7 +171,7 @@ if (-not (Test-Path -LiteralPath $exePath)) {
 $prevForeground = [PsMcpWin32]::GetForegroundWindow()
 # Launch with ZERO custom CLI arguments so Steam's SteamAPI.RestartAppIfNecessary
 # never triggers the "Launch game with custom arguments" confirmation prompt.
-$launchedProc = Start-Process -FilePath $exePath -WorkingDirectory $GameDir -PassThru
+Start-Process -FilePath $exePath -WorkingDirectory $GameDir | Out-Null
 
 Write-Output "=== [6/6] Waiting for MCP server at $healthUrl (timeout ${WaitHealthTimeoutSeconds}s) ==="
 $waitDeadline = (Get-Date).AddSeconds($WaitHealthTimeoutSeconds)

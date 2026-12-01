@@ -59,19 +59,19 @@ namespace ProbablyStolen.MCP.Tools
             McpToolRegistry.RegisterAsyncTool(
                 modId: modId,
                 name: "ps_drag_item",
-                description: "Smoothly drag a GameItem through VirtualInputBridge and native ItemMouseDragHandler (supports flip/rotation, scroll split, ESC abort, and atomic rollback).",
+                description: "Move a GameItem deterministically via official GameInventory.TryInventorySlot / SlotMarker.TryAcceptOnce (supports target_inventory_ref, slot_x/slot_y, screen_x/screen_y, rotation, and stack splitting).",
                 inputSchemaJson: "{"
                     + "\"type\":\"object\","
                     + "\"properties\":{"
-                    + "\"item_unique_id\":{\"type\":\"integer\",\"description\":\"GameItem.uniqueId to pick up and drag.\"},"
+                    + "\"item_unique_id\":{\"type\":\"integer\",\"description\":\"GameItem.uniqueId to move.\"},"
                     + "\"target_inventory_ref\":{\"type\":\"string\",\"description\":\"Target inventory ref_id from ps_list_inventories.\"},"
-                    + "\"slot_x\":{\"type\":\"integer\",\"description\":\"Optional target grid column inside target_inventory_ref.\"},"
-                    + "\"slot_y\":{\"type\":\"integer\",\"description\":\"Optional target grid row inside target_inventory_ref.\"},"
+                    + "\"slot_x\":{\"type\":\"integer\",\"description\":\"Optional target grid column inside target_inventory_ref (requires slot_y).\"},"
+                    + "\"slot_y\":{\"type\":\"integer\",\"description\":\"Optional target grid row inside target_inventory_ref (requires slot_x).\"},"
                     + "\"screen_x\":{\"type\":\"number\",\"description\":\"Explicit screen X drop coordinate (alternative to target_inventory_ref).\"},"
                     + "\"screen_y\":{\"type\":\"number\",\"description\":\"Explicit screen Y drop coordinate (alternative to target_inventory_ref).\"},"
-                    + "\"flip_count\":{\"type\":\"integer\",\"description\":\"Optional number of flips/rotations during drag (0-4).\",\"default\":0},"
-                    + "\"split_count\":{\"type\":\"integer\",\"description\":\"Optional scroll delta for stack splitting during drag.\",\"default\":0},"
-                    + "\"duration\":{\"type\":\"number\",\"description\":\"Drag animation duration in seconds (0.05-1.5).\"}"
+                    + "\"flip_count\":{\"type\":\"integer\",\"description\":\"Optional number of 90-degree rotations before placement (0-4).\",\"default\":0},"
+                    + "\"split_count\":{\"type\":\"integer\",\"description\":\"Optional stack count to transfer (0 = full stack).\",\"default\":0},"
+                    + "\"duration\":{\"type\":\"number\",\"description\":\"Optional legacy parameter (kept for backward compatibility; placement is deterministic).\"}"
                     + "},"
                     + "\"required\":[\"item_unique_id\"],"
                     + "\"additionalProperties\":false"
@@ -93,13 +93,12 @@ namespace ProbablyStolen.MCP.Tools
                     float? screenY = args.Value<float?>("screen_y");
                     int flipCount = args.Value<int?>("flip_count") ?? 0;
                     int splitCount = args.Value<int?>("split_count") ?? 0;
-                    float duration = args.Value<float?>("duration") ?? defaultDragDuration();
 
                     guard.ExecuteCoroutine(
                         "ps_drag_item",
                         timeoutOverrideSeconds: null,
                         routineFactory: ctx => ItemDragExecutor.Execute(
-                            ctx, refs, itemId.Value, targetInvRef, slotX, slotY, screenX, screenY, flipCount, splitCount, duration),
+                            ctx, refs, itemId.Value, targetInvRef, slotX, slotY, screenX, screenY, flipCount, splitCount),
                         complete: complete);
                 });
 
@@ -379,21 +378,7 @@ namespace ProbablyStolen.MCP.Tools
             while (true)
             {
                 bool busy = false;
-                try
-                {
-                    ActionQueue q = ActionQueue.current;
-                    if (q != null && (q.HasNext() || ModReflect.Get<bool>(q, "locked")))
-                        busy = true;
-                }
-                catch { }
-
-                try
-                {
-                    if (UIDragHandler.isDraggingAnyUI) busy = true;
-                    ItemMouseDragHandler drag = VirtualInputBridge.FindItemDragHandler();
-                    if (drag != null && drag.IsDraggingItem) busy = true;
-                }
-                catch { }
+                try { busy = ActionGuard.QueryActionQueueBusy() || ActionGuard.QueryIsDragging(); } catch { }
 
                 if (!busy) break;
                 frames++;
@@ -405,7 +390,7 @@ namespace ProbablyStolen.MCP.Tools
 
         private static bool ExecuteItemAction(ActionExecutionContext ctx, int uniqueId, string action)
         {
-            GameItem item = FindGameItem(uniqueId);
+            GameItem item = GameGraphLookup.FindItemByUniqueId(uniqueId);
             if (item == null)
             {
                 ctx.Fail("ITEM_NOT_FOUND", "GameItem not found for unique_id=" + uniqueId);
@@ -491,83 +476,6 @@ namespace ProbablyStolen.MCP.Tools
                 ["item_action"] = action
             };
             return true;
-        }
-
-        private static GameItem FindGameItem(int uniqueId)
-        {
-            var visited = new HashSet<object>();
-            var queue = new Queue<object>();
-
-            TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
-            for (int i = 0; i < renders.Length; i++)
-            {
-                TreeNodeRender r = renders[i];
-                if (r == null) continue;
-                object elem = null;
-                try { elem = ModReflect.Get(r, "element"); } catch { }
-                if (elem != null) queue.Enqueue(elem);
-            }
-
-            GameMaster gm = GameMaster.current;
-            GameItem rootShip = gm != null && gm.shipManager != null ? gm.shipManager.ship : null;
-            if (rootShip != null) queue.Enqueue(rootShip);
-
-            while (queue.Count > 0)
-            {
-                object cur = queue.Dequeue();
-                if (cur == null || !visited.Add(cur)) continue;
-
-                if (cur is GameItem item)
-                {
-                    if (item.uniqueId == uniqueId) return item;
-
-                    if (item.child != null && item.child.child != null)
-                        queue.Enqueue(item.child.child);
-                    if (item.children != null)
-                    {
-                        for (int i = 0; i < item.children.Count; i++)
-                            queue.Enqueue(item.children[i]);
-                    }
-                    try
-                    {
-                        object cw = ModReflect.Get(item, "contentWindow");
-                        if (cw != null)
-                        {
-                            object linked = ModReflect.Get(cw, "linkedContainerStorage");
-                            if (linked is IEnumerable linkedEnum)
-                            {
-                                foreach (object st in linkedEnum) queue.Enqueue(st);
-                            }
-                            object childElem = ModReflect.Get(cw, "childElement");
-                            if (childElem != null) queue.Enqueue(childElem);
-                        }
-                    }
-                    catch { }
-                }
-                else if (cur is GameInventory inv)
-                {
-                    if (inv.childItems != null)
-                    {
-                        for (int i = 0; i < inv.childItems.Count; i++)
-                            queue.Enqueue(inv.childItems[i]);
-                    }
-                    if (inv.children != null)
-                    {
-                        for (int i = 0; i < inv.children.Count; i++)
-                            queue.Enqueue(inv.children[i]);
-                    }
-                }
-                else if (cur is GraphNodeStorage storage)
-                {
-                    if (storage.children != null)
-                    {
-                        for (int i = 0; i < storage.children.Count; i++)
-                            queue.Enqueue(storage.children[i]);
-                    }
-                }
-            }
-
-            return null;
         }
     }
 }

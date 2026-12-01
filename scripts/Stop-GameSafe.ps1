@@ -17,9 +17,13 @@ if ($procs.Count -eq 0) {
 $quitSent = $false
 try {
     $quitBody = '{"jsonrpc":"2.0","id":999,"method":"tools/call","params":{"name":"ps_quit_game","arguments":{}}}'
-    $null = Invoke-RestMethod -Uri $mcpUrl -Method Post -ContentType 'application/json' -Body $quitBody -TimeoutSec 2
-    $quitSent = $true
-} catch {
+    $resp = Invoke-RestMethod -Uri $mcpUrl -Method Post -ContentType 'application/json' -Body $quitBody -TimeoutSec 2
+    if ($resp -and $resp.result -and -not $resp.result.isError) {
+        $quitSent = $true
+    }
+} catch {}
+
+if (-not $quitSent) {
     foreach ($p in $procs) {
         try { $null = $p.CloseMainWindow() } catch {}
     }

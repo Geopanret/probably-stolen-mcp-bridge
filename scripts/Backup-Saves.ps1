@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $SaveDir) {
     $SaveDir = Join-Path $env:USERPROFILE 'AppData\LocalLow\Questing Goose Studio\Probably Stolen'
 }
+$SaveDir = $SaveDir.TrimEnd('\', '/')
 if (-not (Test-Path -LiteralPath $SaveDir)) {
     throw "Probably Stolen save directory not found: $SaveDir"
 }

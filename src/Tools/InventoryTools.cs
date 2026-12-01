@@ -265,7 +265,7 @@ namespace ProbablyStolen.MCP.Tools
             {
                 try
                 {
-                    found = FindItemByUniqueId(uniqueId.Value);
+                    found = GameGraphLookup.FindItemByUniqueId(uniqueId.Value);
                 }
                 catch (Exception ex)
                 {
@@ -289,92 +289,6 @@ namespace ProbablyStolen.MCP.Tools
             }
 
             return SerializeItemFull(refs, found);
-        }
-
-        private static GameItem FindItemByUniqueId(int uniqueId)
-        {
-            var visited = new HashSet<object>();
-            var queue = new Queue<object>();
-
-            // 1. Seed from active TreeNodeRender items/inventories (fastest for on-screen items)
-            TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
-            for (int i = 0; i < renders.Length; i++)
-            {
-                TreeNodeRender r = renders[i];
-                if (r == null) continue;
-                object elem = null;
-                try { elem = ModReflect.Get(r, "element"); } catch { }
-                if (elem is GameItem directItem && directItem.uniqueId == uniqueId)
-                    return directItem;
-                if (elem != null) queue.Enqueue(elem);
-            }
-
-            // 2. Seed from PlayerStore negotiated item
-            if (PlayerStore.HasInstance && PlayerStore.Instance != null)
-            {
-                GameItem neg = PlayerStore.Instance.currentNegociatedItem;
-                if (neg != null)
-                {
-                    if (neg.uniqueId == uniqueId) return neg;
-                    queue.Enqueue(neg);
-                }
-            }
-
-            // 3. Seed from ShipManager.ship and traverse full nested container graph (including closed contentWindows)
-            GameMaster gm = GameMaster.current;
-            GameItem rootShip = gm != null && gm.shipManager != null ? gm.shipManager.ship : null;
-            if (rootShip != null) queue.Enqueue(rootShip);
-
-            while (queue.Count > 0)
-            {
-                object cur = queue.Dequeue();
-                if (cur == null || !visited.Add(cur)) continue;
-
-                if (cur is GameItem item)
-                {
-                    if (item.uniqueId == uniqueId) return item;
-                    if (item.child != null && item.child.child != null) queue.Enqueue(item.child.child);
-                    if (item.children != null)
-                    {
-                        for (int i = 0; i < item.children.Count; i++) queue.Enqueue(item.children[i]);
-                    }
-                    try
-                    {
-                        object cw = ModReflect.Get(item, "contentWindow");
-                        if (cw != null)
-                        {
-                            object linked = ModReflect.Get(cw, "linkedContainerStorage");
-                            if (linked is System.Collections.IEnumerable linkedEnum)
-                            {
-                                foreach (object st in linkedEnum) queue.Enqueue(st);
-                            }
-                            object childElem = ModReflect.Get(cw, "childElement");
-                            if (childElem != null) queue.Enqueue(childElem);
-                        }
-                    }
-                    catch { }
-                }
-                else if (cur is GameInventory inv)
-                {
-                    if (inv.childItems != null)
-                    {
-                        for (int i = 0; i < inv.childItems.Count; i++) queue.Enqueue(inv.childItems[i]);
-                    }
-                    if (inv.children != null)
-                    {
-                        for (int i = 0; i < inv.children.Count; i++) queue.Enqueue(inv.children[i]);
-                    }
-                }
-                else if (cur is GraphNodeStorage storage)
-                {
-                    if (storage.children != null)
-                    {
-                        for (int i = 0; i < storage.children.Count; i++) queue.Enqueue(storage.children[i]);
-                    }
-                }
-            }
-
-            return null;
         }
 
         private static JObject SerializeItemFull(RuntimeRefStore refs, GameItem item)
@@ -463,67 +377,8 @@ namespace ProbablyStolen.MCP.Tools
 
         private static void AppendRectBounds(RectTransform rt, JObject entry)
         {
-            Canvas canvas = rt.GetComponentInParent<Canvas>();
-            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
-            Camera uiCam = null;
-            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
-            {
-                uiCam = rootCanvas.worldCamera != null ? rootCanvas.worldCamera : Camera.main;
-            }
-
-            Vector3[] corners = new Vector3[4];
-            float minX = float.MaxValue, minY = float.MaxValue;
-            float maxX = float.MinValue, maxY = float.MinValue;
-
-            rt.GetWorldCorners(corners);
-            for (int i = 0; i < 4; i++)
-            {
-                Vector2 sp = RectTransformUtility.WorldToScreenPoint(uiCam, corners[i]);
-                if (sp.x < minX) minX = sp.x;
-                if (sp.y < minY) minY = sp.y;
-                if (sp.x > maxX) maxX = sp.x;
-                if (sp.y > maxY) maxY = sp.y;
-            }
-
-            // If inventory pivot RectTransform has zero size, union active child RectTransforms (slots/cells)
-            if ((maxX - minX) <= 1f || (maxY - minY) <= 1f)
-            {
-                RectTransform[] childRects = rt.GetComponentsInChildren<RectTransform>(false);
-                bool foundChild = false;
-                float cMinX = float.MaxValue, cMinY = float.MaxValue;
-                float cMaxX = float.MinValue, cMaxY = float.MinValue;
-                for (int c = 0; c < childRects.Length; c++)
-                {
-                    RectTransform cr = childRects[c];
-                    if (cr == null || cr == rt) continue;
-                    cr.GetWorldCorners(corners);
-                    float rMinX = float.MaxValue, rMinY = float.MaxValue, rMaxX = float.MinValue, rMaxY = float.MinValue;
-                    for (int i = 0; i < 4; i++)
-                    {
-                        Vector2 sp = RectTransformUtility.WorldToScreenPoint(uiCam, corners[i]);
-                        if (sp.x < rMinX) rMinX = sp.x;
-                        if (sp.y < rMinY) rMinY = sp.y;
-                        if (sp.x > rMaxX) rMaxX = sp.x;
-                        if (sp.y > rMaxY) rMaxY = sp.y;
-                    }
-                    float rw = rMaxX - rMinX;
-                    float rh = rMaxY - rMinY;
-                    float sw = Screen.width > 0 ? Screen.width : 1920f;
-                    float sh = Screen.height > 0 ? Screen.height : 1080f;
-                    if (rw > 4f && rh > 4f && rw <= sw && rh <= sh && rMaxX > 0f && rMinX < sw && rMaxY > 0f && rMinY < sh)
-                    {
-                        foundChild = true;
-                        if (rMinX < cMinX) cMinX = rMinX;
-                        if (rMinY < cMinY) cMinY = rMinY;
-                        if (rMaxX > cMaxX) cMaxX = rMaxX;
-                        if (rMaxY > cMaxY) cMaxY = rMaxY;
-                    }
-                }
-                if (foundChild)
-                {
-                    minX = cMinX; minY = cMinY; maxX = cMaxX; maxY = cMaxY;
-                }
-            }
+            if (!UiRectHelper.TryGetScreenBounds(rt, out float minX, out float minY, out float maxX, out float maxY, fallbackToChildren: true))
+                return;
 
             entry["rect"] = new JObject
             {

@@ -197,6 +197,14 @@ namespace ProbablyStolen.MCP.Core
                 return;
             }
 
+            if (enumerator == null)
+            {
+                ctx.Fail("ACTION_EXCEPTION", "Action coroutine factory returned null.");
+                RunRollback(ctx);
+                complete(BuildEnvelope(ctx, startSeq), true);
+                return;
+            }
+
             _activeAction = actionName;
             _activeContext = ctx;
             _activeEnumerator = enumerator;
@@ -341,14 +349,14 @@ namespace ProbablyStolen.MCP.Core
             };
         }
 
-        private static bool QueryActionQueueBusy()
+        internal static bool QueryActionQueueBusy()
         {
             ActionQueue q = ActionQueue.current;
             if (q == null) return false;
             return q.HasNext() || ModReflect.Get<bool>(q, "locked");
         }
 
-        private static bool QueryIsDragging()
+        internal static bool QueryIsDragging()
         {
             if (UIDragHandler.isDraggingAnyUI) return true;
             InputActionManager iam = InputActionManager.current;
