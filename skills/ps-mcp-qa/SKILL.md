@@ -20,7 +20,7 @@ description: >-
   - 多步 MCP 实机操作（载入测试档、多台机器/多轮对照、反复点击与读取 UI 树）；
   - 拉取 `ps_read_window_tree`、`ps_list_inventories`、`ps_poll_events` 或扫描游戏程序集。
 - **留在主开发代理的活**：根因分析、修改 C# 代码、架构取舍与向用户汇报。
-- **强制回传格式**：子代理禁止贴回整段原始 JSON/长日志，只回传：① 精简 Pass/Fail 表、② 失败项精确 `error_code` / 关键日志摘录、③ 明确 MCP 缺口。同一迭代周期内优先复用同一个 QA 子代理。
+- **强制回传格式**：子代理禁止贴回整段原始 JSON/长日志，只回传：① 精简 Pass/Fail 表、② 失败项精确 `error_code` / 关键日志摘录、③ **MCP 复盘尾注**（按 `docs/MCP_RETRO_GUIDE.md` 模板 A 填写，≤5 行，无问题填「无」）。同一迭代周期内优先复用同一个 QA 子代理；主代理若发现有效缺口或游戏版本变化，再沉淀至 `docs/MCP_RETRO_LOG.md`。
 
 ## 3. 核心工具速查（`POST http://127.0.0.1:17325/mcp`）
 - **环境与模组**：`ps_get_game_state(mod_ids=[...])`（含 `PlayerStore.VERSION_NUMBER` 及各模组 `load_order`/`enabled`/`loaded`/`load_error`）。
