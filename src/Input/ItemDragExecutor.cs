@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
 using ProbablyStolen.MCP.Core;
 using UnityEngine;
@@ -7,9 +8,10 @@ using UnityEngine;
 namespace ProbablyStolen.MCP.Input
 {
     /// <summary>
-    /// Coroutine-driven item drag executor that routes through VirtualInputBridge
-    /// and the game's native ItemMouseDragHandler (supporting rotation, scroll split,
-    /// snap highlights, and atomic AbortDrag rollback on ESC or timeout).
+    /// Deterministic item mover/drag executor routed through the game's official
+    /// GameInventory.TryInventorySlot / TryFindOneValidInventorySlot + SlotMarker.TryAcceptOnce API.
+    /// Respects MayRemove, MaxNumRemove, IsInsertLocked, IsRemoveLocked, GridShape bounds,
+    /// stacking, splitting, and rotation — with zero dependency on physical mouse button state.
     /// </summary>
     public static class ItemDragExecutor
     {
@@ -26,214 +28,290 @@ namespace ProbablyStolen.MCP.Input
             int splitCount,
             float durationSeconds)
         {
-            ItemMouseDragHandler dragHandler = VirtualInputBridge.FindItemDragHandler();
-            if (dragHandler == null)
+            GameItem targetItem = FindGameItem(itemUniqueId, out Vector2 startPos);
+            if (targetItem == null)
             {
-                ctx.Fail("DRAG_HANDLER_UNAVAILABLE", "ItemMouseDragHandler is not active in the current scene.");
+                ctx.Fail("ITEM_NOT_FOUND", "Could not locate GameItem for item_unique_id=" + itemUniqueId);
                 yield break;
             }
 
-            if (!TryFindItemRender(itemUniqueId, out TreeNodeRender itemRender, out GameItem targetItem, out Vector2 startPos))
+            if (!targetItem.MayRemove())
             {
-                ctx.Fail("ITEM_NOT_VISIBLE", "Could not locate an active rendered TreeNodeRender for item unique_id=" + itemUniqueId);
+                ctx.Fail("ITEM_NOT_REMOVABLE", "GameItem.MayRemove() returned false for item_unique_id=" + itemUniqueId);
                 yield break;
             }
 
-            Vector2 endPos;
-            if (screenX.HasValue && screenY.HasValue)
+            int maxRemove = targetItem.MaxNumRemove();
+            if (maxRemove < 1)
             {
-                endPos = new Vector2(screenX.Value, screenY.Value);
+                ctx.Fail("ITEM_NOT_REMOVABLE", "GameItem.MaxNumRemove() returned " + maxRemove + " for item_unique_id=" + itemUniqueId);
+                yield break;
             }
-            else if (!string.IsNullOrWhiteSpace(targetInventoryRef))
+
+            // Resolve target inventory (either via target_inventory_ref or screen-space raycast)
+            GameInventory targetInv = null;
+            Vector2 endPos = Vector2.zero;
+            bool hasExplicitScreenPos = screenX.HasValue && screenY.HasValue;
+
+            if (!string.IsNullOrWhiteSpace(targetInventoryRef))
             {
-                if (!TryResolveInventoryTargetPoint(refs, targetInventoryRef, slotX, slotY, out endPos))
+                if (!refs.TryResolve(targetInventoryRef, out targetInv) || targetInv == null)
                 {
-                    ctx.Fail("TARGET_INVENTORY_NOT_VISIBLE", "Could not resolve screen bounds for target_inventory_ref=" + targetInventoryRef);
+                    ctx.Fail("TARGET_INVENTORY_NOT_FOUND", "Could not resolve target_inventory_ref=" + targetInventoryRef);
                     yield break;
                 }
             }
-            else
+
+            if (hasExplicitScreenPos)
             {
-                ctx.Fail("INVALID_PARAMS", "Provide either {screen_x, screen_y} or target_inventory_ref.");
+                endPos = new Vector2(screenX.Value, screenY.Value);
+                if (targetInv == null)
+                {
+                    try
+                    {
+                        targetInv = RenderHandler.RaycastFindParentElement<GameInventory>(endPos, null);
+                    }
+                    catch { }
+                }
+                if (targetInv == null)
+                {
+                    // Fallback: check if (screenX, screenY) lies inside any visible inventory rect
+                    targetInv = FindInventoryContainingScreenPoint(endPos);
+                }
+            }
+            else if (targetInv != null && slotX.HasValue && slotY.HasValue)
+            {
+                if (TryResolveInventoryTargetPoint(targetInv, slotX, slotY, out Vector2 pt))
+                {
+                    endPos = pt;
+                    hasExplicitScreenPos = true;
+                }
+            }
+
+            if (targetInv == null)
+            {
+                ctx.Fail("TARGET_INVENTORY_NOT_FOUND", "Provide target_inventory_ref or {screen_x, screen_y} over a visible inventory.");
                 yield break;
             }
 
-            ctx.Rollback = () =>
+            if (targetInv.IsInsertLocked())
             {
-                VirtualInputBridge.AbortActiveItemDrag();
-                VirtualInputBridge.Release();
-            };
-
-            float duration = Mathf.Clamp(durationSeconds, 0.05f, 1.5f);
-            KeyCode dragKey = dragHandler.key != KeyCode.None ? dragHandler.key : KeyCode.Mouse0;
+                ctx.Fail("TARGET_INSERT_LOCKED", "Target inventory is insert-locked: " + (targetInv.identifier ?? targetInv.GetType().Name));
+                yield break;
+            }
 
             int slotBefore = GetSlotIndex(targetItem);
-            string invBefore = targetItem != null && targetItem.parentInventory != null
-                ? (targetItem.parentInventory.identifier ?? string.Empty)
+            string invBefore = targetItem.parentInventory != null
+                ? (targetItem.parentInventory.identifier ?? targetItem.parentInventory.GetType().Name)
                 : string.Empty;
+            GetGridOffset(targetItem, out int gridBeforeX, out int gridBeforeY);
 
-            VirtualInputBridge.Acquire(new Vector3(startPos.x, startPos.y, 0f));
+            int requested = splitCount > 0 ? Math.Min(splitCount, maxRemove) : maxRemove;
 
-            // Prime ItemMouseHandler and ItemMouseDragHandler with exact target item
+            // Prepare candidate GridShape (with optional flips/rotations)
+            GridShape candidateShape = null;
             try
             {
-                ItemMouseHandler imh = ItemMouseHandler.current;
-                if (imh != null && targetItem != null)
+                if (targetItem.modifiedShape != null)
                 {
-                    ModReflect.Set(imh, "currentItem", targetItem);
-                }
-                if (targetItem != null)
-                {
-                    ModReflect.Set(dragHandler, "currentItem", targetItem);
-                    ModReflect.Set(dragHandler, "lastMouseClickedPosition", new Vector3(startPos.x, startPos.y, 0f));
-                    ModReflect.Set(dragHandler, "lastMouseClickedKey", dragKey);
-                }
-                if (itemRender != null && itemRender.gameObject != null)
-                {
-                    var es = UnityEngine.EventSystems.EventSystem.current;
-                    var ped = new UnityEngine.EventSystems.PointerEventData(es) { position = startPos };
-                    UnityEngine.EventSystems.ExecuteEvents.ExecuteHierarchy(
-                        itemRender.gameObject, ped, UnityEngine.EventSystems.ExecuteEvents.pointerEnterHandler);
+                    candidateShape = targetItem.modifiedShape.Clone();
                 }
             }
             catch { }
 
-            yield return null;
-
-            string dragDiag = string.Empty;
-            // Engage official StartDrag
-            if (!dragHandler.IsDraggingItem)
+            if (flipCount > 0 && candidateShape != null)
             {
-                try { ModReflect.Call(dragHandler, "StartDrag"); }
-                catch (Exception ex) { dragDiag = "StartDrag err: " + ex.Message; }
-                yield return null;
-            }
-            bool engagedDrag = dragHandler.IsDraggingItem;
-            if (!engagedDrag && string.IsNullOrEmpty(dragDiag))
-            {
-                bool mayRm = false;
-                int maxRm = -1;
-                try { mayRm = targetItem.MayRemove(); maxRm = targetItem.MaxNumRemove(); } catch { }
-                dragDiag = "StartDrag did not engage (type=" + (targetItem != null ? targetItem.GetType().Name : "null")
-                    + ", mayRemove=" + mayRm + ", maxRemove=" + maxRm + ")";
-            }
-
-            // Smooth interpolation over duration seconds, driving official Drag(delta) with virtual Input.mousePosition
-            float elapsed = 0f;
-            bool flipped = false;
-            bool scrolled = false;
-            Vector2 prevPos = startPos;
-
-            while (elapsed < duration)
-            {
-                if (dragHandler.IsDraggingItem)
+                try
                 {
-                    bool targetDestroyed = false;
-                    try { targetDestroyed = ModReflect.Call(dragHandler, "IsDragTargetDestroyed") is bool b && b; } catch { }
-                    if (targetDestroyed)
-                    {
-                        ctx.Fail("TARGET_LOST", "Dragged item was destroyed mid-drag.");
-                        yield break;
-                    }
-                }
-
-                elapsed += Time.unscaledDeltaTime;
-                float t = Mathf.Clamp01(elapsed / duration);
-                float smoothT = t * t * (3f - 2f * t);
-                Vector2 cur = Vector2.Lerp(startPos, endPos, smoothT);
-                Vector3 delta = new Vector3(cur.x - prevPos.x, cur.y - prevPos.y, 0f);
-                prevPos = cur;
-
-                VirtualInputBridge.MoveTo(new Vector3(cur.x, cur.y, 0f));
-                if (dragHandler.IsDraggingItem)
-                {
-                    try { ModReflect.Call(dragHandler, "Drag", new object[] { delta }); } catch { }
-                }
-
-                if (!flipped && flipCount > 0 && t >= 0.45f)
-                {
-                    flipped = true;
+                    var builder = new GridShapeBuilder();
+                    builder.Set(candidateShape);
                     int flips = Math.Min(flipCount, 4);
                     for (int f = 0; f < flips; f++)
                     {
-                        try { ModReflect.Call(dragHandler, "FlipHeldItem"); } catch { }
+                        ModReflect.Call(builder, "RotateCW");
                     }
+                    candidateShape = builder.Build();
                 }
-
-                if (!scrolled && splitCount != 0 && t >= 0.55f)
-                {
-                    scrolled = true;
-                    VirtualInputBridge.Scroll(new Vector2(0f, splitCount));
-                }
-
-                yield return null;
+                catch { }
             }
 
-            // Hold 1 frame on target for native grid snap highlight, then invoke official EndDrag(false)
-            Vector3 finalDelta = new Vector3(endPos.x - prevPos.x, endPos.y - prevPos.y, 0f);
-            VirtualInputBridge.MoveTo(new Vector3(endPos.x, endPos.y, 0f));
-            if (dragHandler.IsDraggingItem)
+            // Resolve SlotMarker through official GameInventory API
+            SlotMarker slot = null;
+            string resolveMethod = string.Empty;
+
+            if (hasExplicitScreenPos)
             {
-                try { ModReflect.Call(dragHandler, "Drag", new object[] { finalDelta }); } catch { }
+                try
+                {
+                    slot = targetInv.TryInventorySlot(targetItem, requested, endPos, candidateShape, targetItem.modifiedState);
+                    resolveMethod = "TryInventorySlot(screenPos)";
+                }
+                catch { }
             }
-            yield return null;
 
-            string hitInvAtDrop = string.Empty;
-            int hitSlotAtDrop = -1;
+            if ((slot == null || slot.numTransfer <= 0) && !hasExplicitScreenPos && !slotX.HasValue && !slotY.HasValue)
+            {
+                try
+                {
+                    slot = targetInv.TryFindOneValidInventorySlot(targetItem);
+                    resolveMethod = "TryFindOneValidInventorySlot";
+                }
+                catch { }
+            }
+
+            if (slot == null || slot.numTransfer <= 0)
+            {
+                ctx.Fail("NO_VALID_SLOT", "Target inventory cannot accept item at requested location (method=" + resolveMethod
+                    + ", target_inv=" + (targetInv.identifier ?? targetInv.GetType().Name)
+                    + ", to=" + Math.Round(endPos.x, 1) + "," + Math.Round(endPos.y, 1) + ").");
+                yield break;
+            }
+
+            int transferred = 0;
             try
             {
-                object li = ModReflect.Get(dragHandler, "lastInventory");
-                if (li is GameInventory giDrop) hitInvAtDrop = giDrop.identifier ?? giDrop.GetType().Name;
-                object ls = ModReflect.Get(dragHandler, "lastSlot");
-                if (ls is SlotMarker smDrop) hitSlotAtDrop = smDrop.index;
+                transferred = slot.TryAcceptOnce(requested);
             }
-            catch { }
-
-            if (dragHandler.IsDraggingItem)
+            catch (Exception ex)
             {
-                try { ModReflect.Call(dragHandler, "EndDrag", new object[] { false }); } catch { }
+                ctx.Fail("TRANSFER_FAILED", "SlotMarker.TryAcceptOnce threw: " + ex.Message);
+                yield break;
             }
+
+            // Allow one frame for Unity/PixelWindow render refresh & ActionQueue settle
             yield return null;
-
-            VirtualInputBridge.Release();
-
-            // Wait briefly for ActionQueue to settle
             float settleStart = Time.unscaledTime;
-            while (Time.unscaledTime - settleStart < 0.75f)
+            while (Time.unscaledTime - settleStart < 0.5f)
             {
                 if (!IsQueueBusy()) break;
                 yield return null;
             }
 
             int slotAfter = GetSlotIndex(targetItem);
-            string invAfter = targetItem != null && targetItem.parentInventory != null
-                ? (targetItem.parentInventory.identifier ?? string.Empty)
+            string invAfter = targetItem.parentInventory != null
+                ? (targetItem.parentInventory.identifier ?? targetItem.parentInventory.GetType().Name)
                 : string.Empty;
+            GetGridOffset(targetItem, out int gridAfterX, out int gridAfterY);
+
+            bool moved = transferred > 0
+                && (slotBefore != slotAfter
+                    || !string.Equals(invBefore, invAfter, StringComparison.Ordinal)
+                    || gridBeforeX != gridAfterX
+                    || gridBeforeY != gridAfterY
+                    || splitCount > 0);
 
             ctx.Details = new JObject
             {
                 ["item_unique_id"] = itemUniqueId,
-                ["engaged_drag"] = engagedDrag,
-                ["drag_diag"] = dragDiag,
-                ["hit_inventory_at_drop"] = hitInvAtDrop,
-                ["hit_slot_at_drop"] = hitSlotAtDrop,
+                ["engaged_drag"] = transferred > 0,
+                ["resolve_method"] = resolveMethod,
+                ["requested"] = requested,
+                ["transferred"] = transferred,
                 ["from"] = new JObject { ["x"] = Math.Round(startPos.x, 1), ["y"] = Math.Round(startPos.y, 1) },
                 ["to"] = new JObject { ["x"] = Math.Round(endPos.x, 1), ["y"] = Math.Round(endPos.y, 1) },
                 ["slot_index_before"] = slotBefore,
                 ["slot_index_after"] = slotAfter,
+                ["grid_before"] = new JObject { ["x"] = gridBeforeX, ["y"] = gridBeforeY },
+                ["grid_after"] = new JObject { ["x"] = gridAfterX, ["y"] = gridAfterY },
                 ["inventory_before"] = invBefore,
                 ["inventory_after"] = invAfter,
-                ["moved"] = (slotBefore != slotAfter) || !string.Equals(invBefore, invAfter, StringComparison.Ordinal),
+                ["moved"] = moved,
                 ["flip_count"] = flipCount,
                 ["split_count"] = splitCount
             };
         }
 
-        private static bool TryFindItemRender(int uniqueId, out TreeNodeRender foundRender, out GameItem foundItem, out Vector2 center)
+        private static GameItem FindGameItem(int uniqueId, out Vector2 center)
         {
-            foundRender = null;
-            foundItem = null;
             center = Vector2.zero;
+            var visited = new HashSet<object>();
+            var queue = new Queue<object>();
+
+            TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
+            for (int i = 0; i < renders.Length; i++)
+            {
+                TreeNodeRender r = renders[i];
+                if (r == null) continue;
+
+                object elem = null;
+                try { elem = ModReflect.Get(r, "element"); } catch { }
+                if (elem is GameItem gi && gi.uniqueId == uniqueId)
+                {
+                    TreeNodeRender preferred = r;
+                    try
+                    {
+                        if (ModReflect.Get(gi, "background") is TreeNodeRender bg && bg != null && bg.gameObject.activeInHierarchy)
+                            preferred = bg;
+                        else if (ModReflect.Get(gi, "inner") is TreeNodeRender inner && inner != null && inner.gameObject.activeInHierarchy)
+                            preferred = inner;
+                    }
+                    catch { }
+
+                    RectTransform rt = preferred.rectTransform != null ? preferred.rectTransform : (preferred.transform as RectTransform);
+                    TryGetRectCenter(rt, out center);
+                    return gi;
+                }
+                if (elem != null) queue.Enqueue(elem);
+            }
+
+            GameMaster gm = GameMaster.current;
+            GameItem rootShip = gm != null && gm.shipManager != null ? gm.shipManager.ship : null;
+            if (rootShip != null) queue.Enqueue(rootShip);
+
+            while (queue.Count > 0)
+            {
+                object cur = queue.Dequeue();
+                if (cur == null || !visited.Add(cur)) continue;
+
+                if (cur is GameItem item)
+                {
+                    if (item.uniqueId == uniqueId) return item;
+                    if (item.child != null && item.child.child != null) queue.Enqueue(item.child.child);
+                    if (item.children != null)
+                    {
+                        for (int i = 0; i < item.children.Count; i++) queue.Enqueue(item.children[i]);
+                    }
+                    try
+                    {
+                        object cw = ModReflect.Get(item, "contentWindow");
+                        if (cw != null)
+                        {
+                            object linked = ModReflect.Get(cw, "linkedContainerStorage");
+                            if (linked is IEnumerable linkedEnum)
+                            {
+                                foreach (object st in linkedEnum) queue.Enqueue(st);
+                            }
+                            object childElem = ModReflect.Get(cw, "childElement");
+                            if (childElem != null) queue.Enqueue(childElem);
+                        }
+                    }
+                    catch { }
+                }
+                else if (cur is GameInventory inv)
+                {
+                    if (inv.childItems != null)
+                    {
+                        for (int i = 0; i < inv.childItems.Count; i++) queue.Enqueue(inv.childItems[i]);
+                    }
+                    if (inv.children != null)
+                    {
+                        for (int i = 0; i < inv.children.Count; i++) queue.Enqueue(inv.children[i]);
+                    }
+                }
+                else if (cur is GraphNodeStorage storage)
+                {
+                    if (storage.children != null)
+                    {
+                        for (int i = 0; i < storage.children.Count; i++) queue.Enqueue(storage.children[i]);
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static GameInventory FindInventoryContainingScreenPoint(Vector2 screenPos)
+        {
             TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
             for (int i = 0; i < renders.Length; i++)
             {
@@ -242,30 +320,23 @@ namespace ProbablyStolen.MCP.Input
 
                 object elem = null;
                 try { elem = ModReflect.Get(r, "element"); } catch { }
-                if (elem is GameItem gi && gi.uniqueId == uniqueId)
+                if (elem is GameInventory inv)
                 {
                     RectTransform rt = r.rectTransform != null ? r.rectTransform : (r.transform as RectTransform);
-                    if (TryGetRectCenter(rt, out center))
+                    if (TryGetRectBounds(rt, out float minX, out float minY, out float maxX, out float maxY))
                     {
-                        foundRender = r;
-                        foundItem = gi;
-                        return true;
+                        if (screenPos.x >= minX && screenPos.x <= maxX && screenPos.y >= minY && screenPos.y <= maxY)
+                            return inv;
                     }
                 }
             }
-            return false;
+            return null;
         }
 
-        private static bool TryResolveInventoryTargetPoint(
-            RuntimeRefStore refs,
-            string targetInventoryRef,
-            int? slotX,
-            int? slotY,
-            out Vector2 point)
+        private static bool TryResolveInventoryTargetPoint(GameInventory inv, int? slotX, int? slotY, out Vector2 point)
         {
             point = Vector2.zero;
-            if (!refs.TryResolve(targetInventoryRef, out GameInventory inv))
-                return false;
+            if (inv == null) return false;
 
             TreeNodeRender[] renders = UnityEngine.Object.FindObjectsOfType<TreeNodeRender>();
             for (int i = 0; i < renders.Length; i++)
@@ -283,8 +354,20 @@ namespace ProbablyStolen.MCP.Input
 
                     if (slotX.HasValue && slotY.HasValue)
                     {
-                        // Approximate cell center inside inventory rect (32-64px grid cell heuristic clamped inside bounds)
                         float cellSize = 48f;
+                        try
+                        {
+                            if (UISettings.current != null && UISettings.current.gridSize > 0)
+                                cellSize = UISettings.current.gridSize;
+                        }
+                        catch { }
+
+                        // Scale cell size if canvas has scaleFactor
+                        Canvas c = rt.GetComponentInParent<Canvas>();
+                        Canvas rc = c != null ? c.rootCanvas : null;
+                        if (rc != null && rc.scaleFactor > 0.1f)
+                            cellSize *= rc.scaleFactor;
+
                         float px = Mathf.Clamp(minX + (slotX.Value + 0.5f) * cellSize, minX + 8f, maxX - 8f);
                         float py = Mathf.Clamp(maxY - (slotY.Value + 0.5f) * cellSize, minY + 8f, maxY - 8f);
                         point = new Vector2(px, py);
@@ -314,9 +397,10 @@ namespace ProbablyStolen.MCP.Input
             if (rt == null) return false;
 
             Canvas canvas = rt.GetComponentInParent<Canvas>();
+            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
             Camera uiCam = null;
-            if (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay)
-                uiCam = canvas.worldCamera != null ? canvas.worldCamera : Camera.main;
+            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
+                uiCam = rootCanvas.worldCamera != null ? rootCanvas.worldCamera : Camera.main;
 
             Vector3[] corners = new Vector3[4];
             rt.GetWorldCorners(corners);
@@ -333,6 +417,8 @@ namespace ProbablyStolen.MCP.Input
 
             if ((maxX - minX) <= 1f || (maxY - minY) <= 1f)
             {
+                float sw = Screen.width > 0 ? Screen.width : 1920f;
+                float sh = Screen.height > 0 ? Screen.height : 1080f;
                 RectTransform[] childRects = rt.GetComponentsInChildren<RectTransform>(false);
                 bool foundChild = false;
                 float cMinX = float.MaxValue, cMinY = float.MaxValue;
@@ -351,7 +437,9 @@ namespace ProbablyStolen.MCP.Input
                         if (sp.x > rMaxX) rMaxX = sp.x;
                         if (sp.y > rMaxY) rMaxY = sp.y;
                     }
-                    if ((rMaxX - rMinX) > 4f && (rMaxY - rMinY) > 4f)
+                    float rw = rMaxX - rMinX;
+                    float rh = rMaxY - rMinY;
+                    if (rw > 4f && rh > 4f && rw <= sw && rh <= sh && rMaxX > 0f && rMinX < sw && rMaxY > 0f && rMinY < sh)
                     {
                         foundChild = true;
                         if (rMinX < cMinX) cMinX = rMinX;
@@ -366,6 +454,19 @@ namespace ProbablyStolen.MCP.Input
                 }
             }
             return true;
+        }
+
+        private static void GetGridOffset(GameItem item, out int x, out int y)
+        {
+            x = -1;
+            y = -1;
+            if (item == null || item.modifiedShape == null) return;
+            try
+            {
+                x = item.modifiedShape.minX;
+                y = item.modifiedShape.minY;
+            }
+            catch { }
         }
 
         private static int GetSlotIndex(GameItem item)

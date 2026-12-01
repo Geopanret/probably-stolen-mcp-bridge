@@ -12,7 +12,7 @@ description: >-
 1. 请求 `GET http://127.0.0.1:17325/health`，确认服务在线并检查 `allow_control` 状态：
    - 仅读状态/UI/库存/日志：`allow_control: false` 即可直接执行。
    - 需要点击、开关面板、拖动、切流速：需玩家在游戏内 `ModConfig` 开启 `AllowControl=true`；反射探查需开启 `AllowInspectReflection=true`。
-2. 服务未响应时：若在本仓库开发，可由子代理执行外置脚本 `scripts/redeploy_and_launch.ps1 -LaunchOnly` 重启并等待就绪；否则提示用户启动游戏并启用 `ps_mcp_bridge`。
+2. 服务未响应或需重启时：在本仓库开发必须使用外置脚本 `scripts/redeploy_and_launch.ps1`（默认已纳入正式流程：**① 重启前自动备份本地存档**至 `.save_backups/<时间戳>/` 并校验，失败即中止；**② 退出后默认冷却 5s** 等待 Steam 云同步；**③ 后台静默窗口模式启动**，置底 `HWND_BOTTOM` 并还原用户前台焦点、不最小化以保住截图渲染；**④ 仅在备份已核验前提下**通过 UIA 自动点击 Steam 云存档未同步弹窗的「仍然运行/确定」）。如需前台启动可显式传 `-Foreground`。
 
 ## 2. 廉价子代理派活协议（防污染主上下文）
 - **必须派给轻量/廉价子代理（如 `flash`）的活**：
@@ -25,9 +25,19 @@ description: >-
 ## 3. 核心工具速查（`POST http://127.0.0.1:17325/mcp`）
 - **环境与模组**：`ps_get_game_state(mod_ids=[...])`（含 `PlayerStore.VERSION_NUMBER` 及各模组 `load_order`/`enabled`/`loaded`/`load_error`）。
 - **事件与报错**：`ps_poll_events(since_seq, include_unity_logs)`（生命周期与 Unity 日志独立双环）。
+- **视觉截图（自动化视觉校对）**：`ps_capture_screenshot(format="jpeg", quality=80, max_width=1280, window_keyword=..., region=...)`（只读、内存直出不写盘、返回 MCP `text` 元数据 + `image` base64 块）。
 - **窗口与按钮**：`ps_read_window_tree(root_keyword)`（同时读取 UGUI 与 `PixelWindow` 文本、Tooltip、`SelectableElement`/`MachineryButton`）；`ps_query_ui`；`ps_query_interactables`。
 - **库存与机器**：`ps_list_inventories(only_visible=false)`（递归穿透嵌套机械区/储物仓）；`ps_get_item(unique_id)`；`ps_item_action(unique_id, action="open_content"|"close_content"|"double_click"|"activate"|"toggle"|"configure")`。
 - **交互与节奏**：`ps_pointer_action`、`ps_drag_ui`、`ps_drag_item`、`ps_input_text`、`ps_press_key`、`ps_wait_idle`、`ps_set_time_scale`、`ps_quit_game`。
+
+## 3.5 自动化视觉校对 SOP（由 `flash` 视觉子代理闭环处理）
+当主开发代理需要检查 UI 布局、文本截断/重叠、图标/窗口渲染或拖拽前后视觉状态时：
+1. 由廉价多模态子代理（`flash`）调用 `ps_capture_screenshot`（优先用 `format="jpeg"`, `max_width=1280` 或传 `window_keyword` 裁剪目标窗口）。
+2. 若子代理通过 Shell/PowerShell 调用 `/mcp`，将返回 `result.content[1].data`（base64）解码写入临时目录（如对话 `scratch/` 下的 `.jpg`），随即用 `read_file` 读取该图片自行完成视觉审查。
+3. **严禁向主模型回传原始 base64 或大段 JSON**；仅回传精简视觉审校报告：
+   - 结论（Pass / Fail）+ 分辨率/耗时元数据；
+   - 画面实际可见元素摘要；
+   - 发现的视觉缺陷清单（位置、重叠/截断/错位/倒置/黑屏等）及给主模型的修复建议。
 
 ## 4. 安全与防误伤红线
 - **严禁绕过 TrustGate**：Mod 调用栈调用 `ApproveAndEnable` 会被游戏 `ModLoader.RequireNoMod` 硬拒绝；启用/批准新 Mod 必须停下请用户手动点击「激活」。

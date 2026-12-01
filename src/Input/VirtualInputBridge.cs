@@ -21,6 +21,7 @@ namespace ProbablyStolen.MCP.Input
         private static bool _active;
         private static Vector3 _mousePosition;
         private static Vector3 _lastMousePosition;
+        private static readonly HashSet<KeyCode> _heldKeys = new HashSet<KeyCode>();
         private static readonly HashSet<KeyCode> _pendingPress = new HashSet<KeyCode>();
         private static readonly HashSet<KeyCode> _pendingRelease = new HashSet<KeyCode>();
         private static Vector2 _pendingScroll = Vector2.zero;
@@ -45,13 +46,34 @@ namespace ProbablyStolen.MCP.Input
                 var prefix = new HarmonyMethod(typeof(VirtualInputBridge), nameof(InputActionManager_Update_Prefix));
                 _harmony.Patch(target, prefix: prefix);
 
-                // Also override UnityEngine.Input.mousePosition while virtual input is active
-                // so ItemMouseDragHandler.Drag/EndDrag and RenderHandler raycasts see virtual coordinates.
-                MethodBase mousePosGetter = ModReflect.Target(typeof(UnityEngine.Input), "get_mousePosition", Type.EmptyTypes);
-                if (mousePosGetter != null)
+                // Best-effort override of UnityEngine.Input.mousePosition and Input.GetKey(KeyCode)
+                // (wrapped independently so native InternalCall restrictions never block InputActionManager.Update).
+                try
                 {
-                    var mousePrefix = new HarmonyMethod(typeof(VirtualInputBridge), nameof(Input_GetMousePosition_Prefix));
-                    _harmony.Patch(mousePosGetter, prefix: mousePrefix);
+                    MethodBase mousePosGetter = ModReflect.Target(typeof(UnityEngine.Input), "get_mousePosition", Type.EmptyTypes);
+                    if (mousePosGetter != null)
+                    {
+                        var mousePrefix = new HarmonyMethod(typeof(VirtualInputBridge), nameof(Input_GetMousePosition_Prefix));
+                        _harmony.Patch(mousePosGetter, prefix: mousePrefix);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logWarn?.Invoke("VirtualInputBridge: Input.mousePosition patch skipped: " + ex.Message);
+                }
+
+                try
+                {
+                    MethodBase getKeyMethod = ModReflect.Target(typeof(UnityEngine.Input), "GetKey", new[] { typeof(KeyCode) });
+                    if (getKeyMethod != null)
+                    {
+                        var getKeyPrefix = new HarmonyMethod(typeof(VirtualInputBridge), nameof(Input_GetKey_Prefix));
+                        _harmony.Patch(getKeyMethod, prefix: getKeyPrefix);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logWarn?.Invoke("VirtualInputBridge: Input.GetKey patch skipped: " + ex.Message);
                 }
 
                 _installed = true;
@@ -90,6 +112,7 @@ namespace ProbablyStolen.MCP.Input
             _active = true;
             _mousePosition = startMousePos;
             _lastMousePosition = startMousePos;
+            _heldKeys.Clear();
             _pendingPress.Clear();
             _pendingRelease.Clear();
             _pendingScroll = Vector2.zero;
@@ -100,13 +123,20 @@ namespace ProbablyStolen.MCP.Input
             _mousePosition = mousePos;
         }
 
+        public static void HoldKey(KeyCode key)
+        {
+            _heldKeys.Add(key);
+        }
+
         public static void PressKey(KeyCode key)
         {
+            _heldKeys.Add(key);
             _pendingPress.Add(key);
         }
 
         public static void ReleaseKey(KeyCode key)
         {
+            _heldKeys.Remove(key);
             _pendingRelease.Add(key);
         }
 
@@ -118,6 +148,7 @@ namespace ProbablyStolen.MCP.Input
         public static void Release()
         {
             _active = false;
+            _heldKeys.Clear();
             _pendingPress.Clear();
             _pendingRelease.Clear();
             _pendingScroll = Vector2.zero;
@@ -157,6 +188,13 @@ namespace ProbablyStolen.MCP.Input
         {
             if (!_active) return true;
             __result = _mousePosition;
+            return false;
+        }
+
+        private static bool Input_GetKey_Prefix(KeyCode key, ref bool __result)
+        {
+            if (!_active || key == KeyCode.Escape) return true;
+            __result = _heldKeys.Contains(key);
             return false;
         }
 

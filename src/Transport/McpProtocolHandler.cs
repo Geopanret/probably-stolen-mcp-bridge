@@ -257,16 +257,26 @@ namespace ProbablyStolen.MCP.Transport
 
         private HttpResponseData ToolCallResponse(JToken idToken, JToken payload, bool isError)
         {
-            var result = new JObject
+            JArray contentArray;
+            if (!isError && payload is JObject obj && obj["__mcp_content"] is JArray customContent)
             {
-                ["content"] = new JArray
+                contentArray = customContent;
+            }
+            else
+            {
+                contentArray = new JArray
                 {
                     new JObject
                     {
                         ["type"] = "text",
                         ["text"] = payload.ToString(Formatting.None)
                     }
-                },
+                };
+            }
+
+            var result = new JObject
+            {
+                ["content"] = contentArray,
                 ["isError"] = isError
             };
 

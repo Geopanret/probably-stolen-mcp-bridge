@@ -520,14 +520,25 @@ namespace ProbablyStolen.MCP.Transport
 
                 byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
                 sock.Blocking = true;
-                sock.SendTimeout = 1000;
-                sock.Send(headerBytes);
+                sock.SendTimeout = 5000;
+                SendAll(sock, headerBytes);
                 if (bodyBytes.Length > 0)
-                    sock.Send(bodyBytes);
+                    SendAll(sock, bodyBytes);
             }
             catch (Exception ex)
             {
                 _logWarn?.Invoke("Failed to write HTTP response: " + ex.Message);
+            }
+        }
+
+        private static void SendAll(Socket sock, byte[] data)
+        {
+            int offset = 0;
+            while (offset < data.Length)
+            {
+                int sent = sock.Send(data, offset, data.Length - offset, SocketFlags.None);
+                if (sent <= 0) break;
+                offset += sent;
             }
         }
 

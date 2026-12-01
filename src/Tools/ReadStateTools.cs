@@ -271,9 +271,24 @@ namespace ProbablyStolen.MCP.Tools
                         }
                         else
                         {
+                            string title = string.Empty;
+                            try { title = ModReflect.Get(w, "titleString")?.ToString() ?? string.Empty; } catch { }
+                            string childHint = string.Empty;
+                            try
+                            {
+                                object ce = ModReflect.Get(w, "childElement");
+                                if (ce != null) childHint = ce.GetType().Name;
+                            }
+                            catch { }
+
+                            string displayName = !string.IsNullOrEmpty(title)
+                                ? title
+                                : (!string.IsNullOrEmpty(childHint) ? (w.GetType().Name + ":" + childHint) : w.ToString());
+
                             arr.Add(new JObject
                             {
-                                ["name"] = w.ToString(),
+                                ["name"] = displayName,
+                                ["title"] = title,
                                 ["type"] = w.GetType().Name
                             });
                         }

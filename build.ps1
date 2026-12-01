@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.1',
     [string]$GameDir = '',
     [string]$CompilerPath = ''
 )
@@ -62,6 +62,8 @@ if ($sdkOutput.Count -gt 0) {
         'Newtonsoft.Json.dll',
         'UnityEngine.dll',
         'UnityEngine.CoreModule.dll',
+        'UnityEngine.ImageConversionModule.dll',
+        'UnityEngine.IMGUIModule.dll',
         'UnityEngine.InputLegacyModule.dll',
         'UnityEngine.UI.dll',
         'UnityEngine.UIModule.dll',

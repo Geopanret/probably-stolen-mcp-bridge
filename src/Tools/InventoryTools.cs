@@ -429,10 +429,11 @@ namespace ProbablyStolen.MCP.Tools
         private static void AppendRectBounds(RectTransform rt, JObject entry)
         {
             Canvas canvas = rt.GetComponentInParent<Canvas>();
+            Canvas rootCanvas = canvas != null ? canvas.rootCanvas : null;
             Camera uiCam = null;
-            if (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay)
+            if (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
             {
-                uiCam = canvas.worldCamera != null ? canvas.worldCamera : Camera.main;
+                uiCam = rootCanvas.worldCamera != null ? rootCanvas.worldCamera : Camera.main;
             }
 
             Vector3[] corners = new Vector3[4];
@@ -470,7 +471,11 @@ namespace ProbablyStolen.MCP.Tools
                         if (sp.x > rMaxX) rMaxX = sp.x;
                         if (sp.y > rMaxY) rMaxY = sp.y;
                     }
-                    if ((rMaxX - rMinX) > 4f && (rMaxY - rMinY) > 4f)
+                    float rw = rMaxX - rMinX;
+                    float rh = rMaxY - rMinY;
+                    float sw = Screen.width > 0 ? Screen.width : 1920f;
+                    float sh = Screen.height > 0 ? Screen.height : 1080f;
+                    if (rw > 4f && rh > 4f && rw <= sw && rh <= sh && rMaxX > 0f && rMinX < sw && rMaxY > 0f && rMinY < sh)
                     {
                         foundChild = true;
                         if (rMinX < cMinX) cMinX = rMinX;

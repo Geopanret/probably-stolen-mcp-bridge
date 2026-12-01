@@ -3,17 +3,22 @@
 - **Mod ID**: `ps_mcp_bridge`
 - **Author**: `Maloseri`
 - **Target Game Version**: `0.46D` (tested on `VERSION 100-Rev13`)
-- **Current Released Version**: `v0.1.0` — https://github.com/Geopanret/probably-stolen-mcp-bridge/releases/tag/v0.1.0
+- **Current Verified Version**: `v0.1.1` (local build & live-verified; `v0.1.0` published on GitHub)
 - **Declared Capabilities**: `network` only
 
-## Current State: v0.1.0 Published & Live-Verified (M1–M4 Complete)
+## Current State: v0.1.1 Live-Verified (18 Built-in Tools)
 
-### Verified Evidence
-- **Build & Package**: `.\package.ps1` (auto-detected Steam path via `scripts/Resolve-GameDir.ps1`, Roslyn `/warn:4`, 0 warnings/errors).
-- **Official `ModScanner.Scan` (strict whole-folder mode)**: `MethodsScanned=360`, `Refused=False`, `Capabilities=[network]`, `DeprecatedCapabilities=[]`, `HardFlags=0`.
-- **Loopback Self-Test**: 17 built-in tools + write-guard (`CONTROL_DISABLED`) + Single-Flight (`ACTION_IN_PROGRESS`) + `ModReflect` gate (`INSPECT_REFLECTION_DISABLED`) all passed.
-- **Live In-Game QA**: 11/11 core M1–M3 checks passed + full 2-round **ChemFormCards × Probably Mined** compatibility test (6/6 live window reads) completed.
+### Verified Evidence (`v0.1.1`)
+- **Build**: `.\build.ps1` (Roslyn `/warn:4`, 0 warnings/errors, DLL SHA256 `BD93CFE05C4384550B366AC067B7852281B4B8838073542168AA9E0BB32D6745`).
+- **Official `ModScanner.Scan` (strict whole-folder mode)**: `MethodsScanned=378`, `Refused=False`, `Capabilities=[network]`, `DeprecatedCapabilities=[]`, `HardFlags=0`.
+- **Loopback Self-Test**: 18 built-in tools + 1 synthetic guardrail test = 19/19 passed (`ps_capture_screenshot` read-only check, `CONTROL_DISABLED`, `ACTION_IN_PROGRESS`, `INSPECT_REFLECTION_DISABLED`).
+- **Live In-Game QA (`flash` subagent)**:
+  - Automated menu-to-Store entry via MCP (`EmporiumMenu` -> `LoadLatest` -> `Store`).
+  - `ps_capture_screenshot`: full screen (`1280x720`, `25–35ms`), `region` crop (`600x400`, `12ms`), UGUI panel crop, and `PixelWindow` crop (`PixelWindow:GameGridInventory`, `RichTextElement`, `GameSlotInventory`, `15–26ms`) — all upright & sharp.
+  - `ps_drag_item`: true grid/slot displacement verified via official `GameInventory.TryInventorySlot` + `SlotMarker.TryAcceptOnce` on `backInv` (`27451` `flux_agent`: `grid (17,0) -> (17,2)`, `slot 6 -> 10`, `transferred=1`, `76ms`, visually confirmed via before/after screenshots, restored back to `(17,0)`).
+  - Cross-agent battle test: ChemFormCards `v0.1.3` (`854A74AA...`) × Probably Mined `0.4.0` T1–T5 all 5/5 PASS, 0 errors.
 
-### Open Backlog (`v0.1.1+`)
-- **`ps_drag_item` true slot displacement**: `StartDrag()` currently returns early (`engaged_drag=false` despite `mayRemove=True, maxRemove=1`). Inspect remaining `ItemMouseDragHandler.StartDrag` IL after offset 54 to complete true slot-to-slot movement and verify via `ps-mcp-qa` subagent.
-- **Cross-harness deployment test**: Test the Bootstrap Prompt in `README.md` on another Agent/Harness.
+### Open Backlog (`v0.1.2+`)
+- Package & publish `v0.1.1` GitHub Release.
+- `ps_read_window_tree()` overlay panel priority / higher default window cap (currently 16).
+- `ps_get_item(unique_id)` nested container BFS lookup (parity with `ps_list_inventories(only_visible=false)`).

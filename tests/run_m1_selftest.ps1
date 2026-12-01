@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.1',
     [string]$GameDir = '',
     [string]$CompilerPath = '',
     [switch]$CompileOnly
@@ -98,7 +98,7 @@ $majorMinor = ($tfmVersion -split '\.')[0..1] -join '.'
 foreach ($dep in @('ProbablyStolen.MCP.dll')) {
     Copy-Item -LiteralPath (Join-Path $stage $dep) -Destination $outDir -Force
 }
-foreach ($dep in @('Assembly-CSharp.dll','DseCecil.dll','Mono.Cecil.dll','Mono.Cecil.Rocks.dll','Newtonsoft.Json.dll','UnityEngine.dll','UnityEngine.CoreModule.dll','0Harmony.dll','UnityEngine.InputLegacyModule.dll','UnityEngine.UI.dll','UnityEngine.UIModule.dll','Unity.TextMeshPro.dll')) {
+foreach ($dep in @('Assembly-CSharp.dll','DseCecil.dll','Mono.Cecil.dll','Mono.Cecil.Rocks.dll','Newtonsoft.Json.dll','UnityEngine.dll','UnityEngine.CoreModule.dll','UnityEngine.ImageConversionModule.dll','UnityEngine.IMGUIModule.dll','0Harmony.dll','UnityEngine.InputLegacyModule.dll','UnityEngine.UI.dll','UnityEngine.UIModule.dll','Unity.TextMeshPro.dll')) {
     $src = Join-Path $managed $dep
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination $outDir -Force

@@ -82,14 +82,17 @@ Paste this into any AI coding agent (Claude Code / Cursor / Codex / Antigravity 
 
 ---
 
-## 4. Built-in MCP Tools (17 Tools)
+## 4. Built-in MCP Tools (18 Tools)
 
 | Group | Tools | Permission |
 | :--- | :--- | :--- |
-| **State & Logs** | `ps_get_game_state` (supports `mod_ids` load-order & `PlayerStore.VERSION_NUMBER`), `ps_poll_events` (dual-ring lifecycle + Unity logs) | Read-Only (default) |
+| **State & Logs** | `ps_get_game_state` (supports `mod_ids` load-order, `PlayerStore.VERSION_NUMBER`, and readable `PixelWindow` names), `ps_poll_events` (dual-ring lifecycle + Unity logs) | Read-Only (default) |
+| **Visual QA** | `ps_capture_screenshot` (in-memory JPEG/PNG screenshot with `max_width`, `region`, or `window_keyword` auto-crop for UGUI & `PixelWindow`; zero disk IO) | Read-Only (default) |
 | **UI & Windows** | `ps_query_ui`, `ps_query_interactables`, `ps_read_window_tree` (live UGUI + `PixelWindow` texts, tooltips & `SelectableElement` buttons) | Read-Only (default) |
 | **Inventory & Reflect** | `ps_list_inventories` (`only_visible=false` traverses nested bays), `ps_get_item`, `ps_inspect_object` | Read-Only (`ps_inspect_object` requires `AllowInspectReflection=true`) |
-| **Control & Input** | `ps_pointer_action`, `ps_drag_ui`, `ps_drag_item`, `ps_input_text`, `ps_press_key`, `ps_item_action` (`open_content`/`close_content`/`double_click`/`activate`/`toggle`/`configure`), `ps_wait_idle`, `ps_set_time_scale`, `ps_quit_game` | Requires `AllowControl=true` (all guarded by Single-Flight, `ESC` abort, timeout rollback & delta) |
+| **Control & Input** | `ps_pointer_action`, `ps_drag_ui`, `ps_drag_item` (deterministic `GameInventory.TryInventorySlot` / `SlotMarker.TryAcceptOnce` slot & grid movement), `ps_input_text`, `ps_press_key`, `ps_item_action` (`open_content`/`close_content`/`double_click`/`activate`/`toggle`/`configure`), `ps_wait_idle`, `ps_set_time_scale`, `ps_quit_game` | Requires `AllowControl=true` (all guarded by Single-Flight, `ESC` abort, timeout rollback & delta) |
+
+> **Cross-Agent Work Request Template**: See [docs/MCP_WORK_REQUEST_TEMPLATE.md](docs/MCP_WORK_REQUEST_TEMPLATE.md) for a copy-paste template to dispatch live in-game QA tasks across different AI agents/harnesses.
 
 ---
 
@@ -116,7 +119,8 @@ McpToolRegistry.RegisterTool(
 - `.\build.ps1` — Builds `ProbablyStolen.MCP.dll` (auto-detects `.NET SDK` or local VS Roslyn `csc.exe`, auto-resolves Steam game path via `scripts/Resolve-GameDir.ps1` or `$env:PROBABLY_STOLEN_DIR`).
 - `.\verify.ps1` — Runs official `ModScanner.Scan` (strict whole-folder mode) + loopback Streamable HTTP protocol & guardrail tests.
 - `.\deploy.ps1` — Copies the clean staged mod folder into `<GameDir>\Mods\ps_mcp_bridge\`.
-- `.\scripts\redeploy_and_launch.ps1` — Gracefully exits game → builds/deploys → relaunches → waits for `/health` (`-LaunchOnly` skips build/deploy).
+- `.\scripts\Backup-Saves.ps1` — Snapshots active local `.es3` saves + `ModData/` + `ModConfigs/` into `.save_backups/<timestamp>/` (gitignored, auto-pruned to latest 15, versioned `backup-manifest.json`).
+- `.\scripts\redeploy_and_launch.ps1` — Formal restart pipeline: **mandatory pre-launch save backup** → gracefully exits game → builds/deploys → 5s Steam Cloud sync cooldown → **silent background windowed launch** (`HWND_BOTTOM` + restores foreground focus without minimizing, keeping screenshots alive; pass `-Foreground` to show in front) → UIA auto-confirms Steam Cloud out-of-sync dialog (only when backup is verified) → waits for `/health` (`-LaunchOnly` skips build/deploy).
 - `.\package.ps1` — Runs `build.ps1` + `verify.ps1` and creates `dist/<version>/ProbablyStolen.MCP-<version>.zip`.
 
 ---

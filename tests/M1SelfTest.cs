@@ -93,6 +93,7 @@ namespace ProbablyStolen.MCP.SelfTest
             events.Record("unity_log", "UnityLog.Warning", "warning", "Sample warning for poll test");
 
             ReadStateTools.Register("ps_mcp_bridge", events);
+            ScreenshotTools.Register("ps_mcp_bridge", () => null);
             DiscoveryTools.Register("ps_mcp_bridge", refs);
             InventoryTools.Register("ps_mcp_bridge", refs);
             InspectTools.Register("ps_mcp_bridge", refs, () => inspectAllowed);
@@ -164,15 +165,19 @@ namespace ProbablyStolen.MCP.SelfTest
                     PostMcpRaw(http, baseUrl + "/mcp", "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", out int notifStatus);
                     if (notifStatus != 202) return false;
 
-                    // 3. tools/list (8 GET + 9 POST + 1 synthetic test tool = 18)
+                    // 3. tools/list (9 GET + 9 POST + 1 synthetic test tool = 19)
                     var listJson = PostMcp(http, baseUrl + "/mcp", "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", out int listStatus);
                     var tools = listJson["result"]?["tools"] as JArray;
                     Console.WriteLine("tools/list -> " + listStatus + " count=" + (tools != null ? tools.Count : 0));
-                    if (listStatus != 200 || tools == null || tools.Count != 18) return false;
+                    if (listStatus != 200 || tools == null || tools.Count != 19) return false;
 
-                    // 4. M1 GET checks
+                    // 4. M1 GET checks (+ screenshot read-only runtime check)
                     var stateObj = CallTool(http, baseUrl, 3, "ps_get_game_state", "{}", out bool stateErr);
                     if (stateErr || stateObj?.Value<bool>("ok") != true) return false;
+
+                    var shotObj = CallTool(http, baseUrl, 12, "ps_capture_screenshot", "{\"format\":\"jpeg\",\"max_width\":640}", out bool shotErr);
+                    Console.WriteLine("ps_capture_screenshot (AllowControl=false, no Unity runner) -> " + shotObj);
+                    if (!shotErr || shotObj?.Value<string>("error_code") != "RUNTIME_UNAVAILABLE") return false;
 
                     var pollObj = CallTool(http, baseUrl, 4, "ps_poll_events", "{\"since_seq\":0,\"include_unity_logs\":true,\"limit\":10}", out bool pollErr);
                     if (pollErr || pollObj?.Value<int>("count") != 2) return false;

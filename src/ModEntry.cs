@@ -11,7 +11,7 @@ namespace ProbablyStolen.MCP
     public sealed class ModEntry : IMod
     {
         public const string ModId = McpModConfig.ModId;
-        public const string ModVersion = "0.1.0";
+        public const string ModVersion = "0.1.1";
 
         internal static ModLog Log { get; private set; }
         internal static McpModConfig Config { get; private set; }
@@ -62,6 +62,7 @@ namespace ProbablyStolen.MCP
 
             Events.Subscribe();
             ReadStateTools.Register(ModId, Events);
+            ScreenshotTools.Register(ModId, () => _runner);
             DiscoveryTools.Register(ModId, Refs);
             InventoryTools.Register(ModId, Refs);
             InspectTools.Register(ModId, Refs, () => Config != null && Config.AllowInspectReflection);
